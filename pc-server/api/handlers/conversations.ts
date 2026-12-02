@@ -5,6 +5,7 @@ import type { Conversation, ConversationSnapshotEventDto, ConversationSnapshotMe
 import type { ConversationListDto, ConversationNodesPageDto, MessageSearchResultDto, PagedResult } from "../../foundation/types";
 import { applyPlaceholders, id, isRecord, message, textFromParts } from "../../foundation/utils";
 import { CodedError } from "../../foundation/errors";
+import { effectiveAgentModelPreset } from "../../foundation/types/settings/orchestrator-config";
 import { state } from "../../persistence/json-store";
 import {
   getConversation,
@@ -463,10 +464,11 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
       }
       const body = messagesBody ?? {};
       const mode=conversation.conversationKind === "chat" ? "chat" : body.executionMode ?? conversation.executionMode ?? "agent";
-      const modeAnnotation={type:"execution_mode",mode};
-      const activeMode=[...conversation.messages].reverse().map(n=>n.messages[n.selectIndex]).find(m=>m?.role === "ASSISTANT")?.annotations.find((a:any)=>a.type === "execution_mode") as {mode?:string}|undefined;
-      conversation.executionMode=mode;
       const assistant = findAssistant(conversation.assistantId);
+      const modelPreset=effectiveAgentModelPreset(assistant.agentModelPreset,Boolean(conversation.workspaceId),mode);
+      const modeAnnotation={type:"execution_mode",mode,modelPreset};
+      const activeMode=[...conversation.messages].reverse().map(n=>n.messages[n.selectIndex]).find(m=>m?.role === "ASSISTANT")?.annotations.find((a:any)=>a.type === "execution_mode") as {mode?:string;modelPreset?:string}|undefined;
+      conversation.executionMode=mode;
       const picked = findModel(assistant.chatModelId ?? state.settings.chatModelId);
       const processedParts = applyInputRegexTransformParts((body.parts ?? []) as MessagePart[], assistant);
       // StartOrSteer(对齐 Codex start_or_steer_turn):占用与否由服务端裁决,前端永远只管
@@ -479,7 +481,7 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
         // 消息本体不落历史(注入/派发时才落),不中止在跑流。
         const alreadyQueued=hasQueuedMessages(conversation.id);
         const item = enqueueMessage(conversation.id, processedParts,{annotations:[modeAnnotation]});
-        if(!alreadyQueued && (activeMode?.mode ?? "agent") === mode)pushSteeringMessage(conversation.id, item.id, processedParts);
+        if(!alreadyQueued && (activeMode?.mode ?? "agent") === mode && (activeMode?.modelPreset ?? "model") === modelPreset)pushSteeringMessage(conversation.id, item.id, processedParts);
         persistConversation(conversation);
         broadcastConversation(conversation);
         return json({ status: "queued", queued: true, id: item.id }, { status: 202 });

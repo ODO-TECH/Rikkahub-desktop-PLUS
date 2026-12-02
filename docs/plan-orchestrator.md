@@ -1,6 +1,6 @@
 # RDP Orchestrator（规划/执行双模型）实施方案
 
-> 状态：草案，待用户拍板（§8）。未改代码。
+> 状态：O1 已在独立副本 `rikkahub-suika` 实施（2026-11-26），并于 2026-11-28（0.2.2 发布后）合入 `rikkahub-alpha`。采用本文推荐默认值。验证记录见文末。
 > 姊妹文档：[plan-swarm.md](plan-swarm.md)（群蜂）。**建议顺序：本文 O1 → 群蜂 M1 → 群蜂 M2 → 本文 O2**，理由见 §5.4。
 > 目标仓库：`rikkahub-alpha`（RDP 主线）。
 
@@ -250,3 +250,64 @@ cd ../agent-kernel && bun test && bun run typecheck
 - 预算与并发：`pc-server/kernel-engine/limits.ts`、`driver.ts:30-33`
 - 既有计划机制：`docs/plan-planner-task-graph.md`、`pc-server/tools/plan.ts`
 - 思考档换算：`pc-server/model-providers/request-dialect.ts`（`effortLowHighMaxFor`）
+
+## Suika O1 实施记录（2026-11-26）
+
+工作副本：`rikkahub-suika`，基于 Alpha 0.2.1 的 1,400 个源码文件。改动前快照为工作目录下 `backups/sekibanki-before-orchestrator-20261126/rikkahub-alpha-source.zip`，同目录包含 ZIP SHA-256 与逐文件哈希清单。快照与副本均已校验；未复制个人数据、密钥配置、依赖和旧构建产物。后续仅为副本安装本地构建依赖。
+
+§8 按本次整合授权采用推荐项：`first-turn`、三个只读工具、计划只注入执行上下文、允许跨 provider、planner effort 为 `high`。开关默认关闭，执行模型和执行思考档留空时跟随会话 / 助手。入口在「设置 → 模型 → 场景模型 → Orchestrator」，支持设置搜索、自动保存与保存失败提示。规划期间显示状态及耗时；运行详情通过唯一的 executor 根 ID 同时查询两段 Run。
+
+落地文件：
+
+- 配置：`foundation/types/settings/orchestrator-config.ts`、Settings 聚合、defaults、state-load、`api/handlers/settings.ts`。`POST /api/settings/orchestrator` 按字段合并；旧数据加载补默认。
+- 模型与流程：`kernel-engine/model-target.ts`、`orchestrator.ts`、`driver.ts`。两段各自有完整 provider/model/assistant；共享 Store、模型槽、后台槽、工具调度器和根预算；recover 仍由宿主仅调用一次。
+- 历史和预算：planner 依据自身 provider 的历史思考设置编码；保留当前附件，只允许 `read/read_files/get_time_info`，禁用自动追加 `artifact_read`。计划最多 12,000 字符；只在成功且非空时记录选中消息分支上的 `orchestrator_plan` 注解。失败 / 空计划 / 超限后直接执行，取消后不会启动 executor。
+- 界面和契约：Orchestrator 设置组件、DefaultModelsSection、设置搜索索引、EngineStatusBar、中英文 locale、状态 DTO、注解类型注册表；Android 导出剥离 Orchestrator 设置和内部注解，PC 备份保留。
+
+与草案的两处必要调整：
+
+1. 内核的 `maxRequests` 限制的是根共享预算，不是每个 Run 的请求数。因此宿主对 planner 增加独立请求计数和步边界闸门，重试和压缩也计入上限（1–8 次）。耗尽时在共享预算 reserve 之前拒绝；通过现有 token 估算入口触发内核的 `limited` 路径，确保槽位释放。`agent-kernel` 无源码修改。
+2. 端到端测试发现 Claude / Google 的 reader 会返回 usage，但 DesktopProvider 没有将它传给内核；这会漏记规划 token。`provider.ts` 仅补两行 usage 回填，未改鉴权、路由或模型切换，并新增两家的用量回归。该计数修复对关闭 Orchestrator 的路径也生效；请求体和工具行为保持原样。
+
+验证：
+
+- `pc-server`: `bun run typecheck`；`bun test kernel-engine foundation/types/settings/orchestrator-config.test.ts backup/android-contract-sync.test.ts backup/android-contract.test.ts backup/context-audit.test.ts`，73 pass / 5 skip / 0 fail。跳过项依赖副本内不存在的安卓上游源码；备份契约分类测试通过。
+- `agent-kernel`: `bun test`，44 pass / 0 fail；`bun run typecheck` 通过。
+- `web-ui`: `bun run typecheck`、`bun test app`，591 pass / 0 fail；`bun run build` 通过，静态产物同步至副本 `dist/web-ui/build/client`。
+- 本地演示使用 `orchestrator.test.ts` 内的环回 HTTP mock，经过完整 `runKernelGeneration`：Claude planner → OpenAI executor，各自使用不同凭据、不同请求路径和 model；执行请求收到计划、主回复只输出 `EXECUTOR_DONE`，两个 Run 共用一个根，累计 2 次请求 / 28 token。还验证了 planner 两请求硬闸、503 重试硬闸及槽位释放、失败和空计划降级、取消、长计划截断、旧配置 / Chat / 不可用模型关闭路径、选中分支触发语义、配置保存重载和备份边界。
+
+本轮未调用真实计费供应商，未进行桌面浏览器点选验收，也未生成 Windows 可执行发布包。Swarm M1 和 O2 单 Run 切模型仍未实施；已有 `update_plan` 任务图保持原有职责。需要跨供应商的真实模型验收时，再使用用户选定的模型验证。
+
+## Windows 便携 Demo（2026-11-28）
+
+已新增 Suika 本地 Planner / Executor 演示模型和独立便携打包入口 `scripts/package-suika-demo.py`。仅显式 Demo 模式首次启动自动开启 Orchestrator；后续保留开关与规划频率，真实模式默认值不变。支持 `tool`、`plannerfail`、`慢速 tool` 及原有子任务 / 任务图 / 提问口令。演示输入解析会跳过计划注入，非流式响应也可正确发出工具调用。
+
+Windows x64 后端、前端和 Tauri 壳均已构建。产物位于相邻 `release-suika-demo-20261128`，使用独立桌面标识、主端口 17575、调试端口 17576、演示目录 `demo-data` 和真实目录 `suika-data`。该目录包含 ZIP、直接运行目录、校验清单与 `QA.md`。
+
+编译产物通过 8 项 Orchestrator API、15 项原有基础功能、4 项实际 Tauri WebView 检查；本次源码目标测试 16 项及后端类型检查通过。ZIP CRC 和 576 个 payload 文件的 SHA-256 全部通过。测试使用独立临时数据，未进入便携包，也未调用真实供应商。详细验收见发布目录 `QA.md`。
+
+## Suika 模型档位修复（2026-11-28）
+
+用户实机反馈指出：只有全局配置，工作区模型菜单没有可选择的复合档位。旧 Demo 已通过 `.scratch/suika-model-picker-repro.py` 在实际 Tauri WebView 中复现缺项。副本更名为 `rikkahub-suika`，对外名称统一为「百万鬼夜行」，底层 `orchestrator` 配置键和协议标记保留。改动前源码备份为 `backups/sekibanki-before-suika-picker-fix-20261128-030148/sekibanki-source.zip`，旧便携包与已有测试数据保留。
+
+工作区 Agent 的模型菜单新增「百万鬼夜行」选项。配置开启且模型可用时可以选择，与供应商的普通模型互斥；普通模型 ID 仍留在 `assistant.chatModelId`，复合档位仅写 `assistant.agentModelPreset`，不会把合成 ID 发给供应商。配置未就绪时选项提示先配置。助手设置保存、加载和 PC 备份保留该选择，Android 导出剥离 PC 扩展字段。
+
+模型菜单和 Agent / 纯对话开关共用当前窗格的模式判定。纯对话隐藏复合选项，实际执行保留的普通模型；切回 Agent 恢复原选择。只有工作区 Agent 明确选中复合档位时，宿主才启动 planner / executor。`execution_mode` 注解新增 `modelPreset` 快照，发送时落库、排队时随项保存，派发 / steering 续段沿用，避免用户切换档位污染已提交消息。类型为 Chat 的会话在宿主再强制禁用 Agent 路径。
+
+Suika Demo 首次启动预置 Planner / Executor 并选中复合档位，之后保留开关与模型档位选择。打包入口改为 `scripts/package-suika-demo.py`，桌面标识为 `com.rikkahub.suika.demo`，真实模式数据为 `suika-data`；不迁移或覆盖旧测试数据。源码类型检查、模型设置 / 队列 / 内核 / 备份契约的相关回归已通过，前端 592 项单元测试通过。实际桌面菜单和新便携包的最终验收记录见 `release-suika-demo-20261128/QA.md`。
+
+## Linux / Docker 平台验收（2026-11-28）
+
+Windows 实机验收通过后，使用 `backups/suika-before-linux-docker-20261128-130049/suika-source.zip` 的 1,416 个源码文件，在 Debian 13 / WSL2 x86_64 的两个独立目录重新安装依赖并构建。现有 `scripts/build-linux.sh` 和 `Dockerfile` 均构建成功，本轮没有修改应用逻辑或构建脚本。
+
+Linux 验证使用从 tar.gz 解压的原生服务程序；Docker 验证使用 `rikkahub-suika:0.2.1` 的 amd64 镜像。两者均验证：普通模式默认关闭且密码鉴权生效；Agent 明确选择复合档位后分别运行 Planner / Executor；首回合与每回合触发；普通模型绕过复合路径；工作区纯对话回退与 Agent 恢复；纯 Chat 禁用；规划失败回退、取消和请求上限；工作区实际文件读写；排队模型快照；完整进程 / 容器重启后的配置、会话和文件持久化。实际浏览器各通过 8 项菜单和场景设置检查，包括选择普通模型与「百万鬼夜行」、纯对话隐藏以及切回 Agent 后恢复。
+
+Docker 在 uid/gid 1000、只读根文件系统、去除全部 capability、禁止提权和持久化数据卷的配置下健康运行；原项目 Compose 通过独立镜像、端口和数据目录覆盖进行了启动与重启验收。随包提供 Suika 专用 `compose.yaml` 和 `.env.example`，使用独立镜像名、项目名及宿主端口 11455。
+
+Linux 源码检查：后端、前端、内核类型检查通过；后端目标测试 80 pass / 5 skip / 0 fail，消息队列 23 pass / 0 fail，前端 592 pass / 0 fail，内核 44 pass / 0 fail。5 项跳过均因独立构建副本不包含 Android 参考仓库。
+
+产物位于相邻 `release-suika-platform-20261128`，包含 Linux x64 tar.gz、Docker amd64 离线镜像、启动说明、校验清单与验收记录。Linux 使用浏览器界面；本轮未验证 Linux 桌面壳、ARM64 或外部真实供应商，功能验证全部使用本地模拟模型。
+
+## 整合到 alpha（2026-11-28）
+
+0.2.2 发布后，O1 已从 `rikkahub-suika` 合入 `rikkahub-alpha`：包含模型档位选择、planner/executor 两段 runtime、设置页与备份契约。suika 专属的便携演示打包脚本与副本 manifest 未合入；alpha 使用既有演示入口，演示模型标识统一为 `demo-*`。合并后 `agent-kernel` 未改动；`driver.ts` 保留 0.2.2 的 S3/S5 接线与 `desktopTransportRetryOptions`，planner 与 executor 共用同一重试策略。整合后重新执行 pc-server 类型检查与全量测试（2878 通过 / 14 跳过 / 0 失败）、web-ui 类型检查、595 项单测与生产构建，均通过。

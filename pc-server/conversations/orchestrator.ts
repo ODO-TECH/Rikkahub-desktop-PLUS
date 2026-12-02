@@ -1,4 +1,5 @@
 import { runKernelGeneration } from "../kernel-engine/driver";
+import { effectiveAgentModelPreset } from "../foundation/types/settings/orchestrator-config";
 // conversations/orchestrator.ts — 会话生成编排（Provider 分发、流式工具循环挂接、生成主链路与收尾任务）
 // 纪律：纯搬迁自 server.ts（阶段 5.3g），行为不变。推理引擎经 GenerationEvent sink 与本层解耦。
 
@@ -606,7 +607,8 @@ function steerBoundary(conversationId: string, session: GenerationSession): stri
   //    同款 loading 占位:用户看到的是「新一轮正在思考」的打字点,首个 delta 自动摘除。
   const continuationMessage = message("ASSISTANT", [], prevMessage.modelId);
   continuationMessage.finishedAt = null; // 新节点进入生成态
-  continuationMessage.annotations = [{ type: "execution_mode", mode: (session.message.annotations.find((a:any)=>a?.type === "execution_mode") as {mode?:string}|undefined)?.mode ?? "agent" }];
+  const previousMode=prevMessage.annotations.find((a:any)=>a?.type === "execution_mode");
+  continuationMessage.annotations = [previousMode ? structuredClone(previousMode) : {type:"execution_mode",mode:"agent",modelPreset:"model"}];
   setMessageLoading(continuationMessage);
   const continuationNode: MessageNode = { id: id(), messages: [continuationMessage], selectIndex: 0 };
   conversation.messages.push(continuationNode);
@@ -838,7 +840,7 @@ export function resolveEngineForConversation(conversation: Conversation): Engine
 
 export async function generateAnswer(conversation: Conversation, regenerateAtNodeId?: string) {
   const lastUser=[...conversation.messages].reverse().map(n=>n.messages[n.selectIndex]).find(m=>m?.role === "USER");
-  const selected=lastUser?.annotations.find((a:any)=>a.type === "execution_mode") as {mode?:"agent"|"chat"}|undefined;
+  const selected=lastUser?.annotations.find((a:any)=>a.type === "execution_mode") as {mode?:"agent"|"chat";modelPreset?:"model"|"orchestrator"}|undefined;
   const executionMode=conversation.conversationKind === "chat" ? "chat" : selected?.mode ?? conversation.executionMode ?? "agent";
   // The picker persists until changed; queued turns retain their submitted mode.
 
@@ -859,7 +861,9 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
   // completeConversationGeneration 有多处幂等调用,release 不能放那里)。
   // generating 条件本身也挡 sweep,refs 是纵深防御(abort 后 generating 先被清的窗口)。
   checkoutConversation(conversation.id);
-  const assistant = findAssistant(conversation.assistantId);
+  const baseAssistant = findAssistant(conversation.assistantId);
+  const modelPreset=effectiveAgentModelPreset(selected?.modelPreset ?? baseAssistant.agentModelPreset,Boolean(conversation.workspaceId),executionMode);
+  const assistant = {...baseAssistant,agentModelPreset:modelPreset};
   const picked = findModel(assistant.chatModelId ?? state.settings.chatModelId);
   // T1:路由在入口一次判定并贯穿本次生成(与 P1-4 配置快照同理)——引擎选择收敛为
   // 注册表 resolveEngine(pi 命中工作区三道闸即接管,否则 chat 兜底)。续跑/暂停语义
@@ -984,7 +988,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
         },
       )
     : null;
-  currentMessage.annotations = [...(currentMessage.annotations ?? []).filter(a => !isRecord(a) || a.type !== "execution_mode"), { type: "execution_mode", mode: executionMode }];
+  currentMessage.annotations = [...(currentMessage.annotations ?? []).filter(a => !isRecord(a) || a.type !== "execution_mode"), { type: "execution_mode", mode: executionMode, modelPreset }];
   currentMessage.finishedAt = null;
   // R7-2:重入生成(续写/重试复用同一消息对象)时清掉上一轮的失败标记,
   // 本轮成功后前端错误横幅不再残留;本轮再失败会在 catch 里重新落标记。

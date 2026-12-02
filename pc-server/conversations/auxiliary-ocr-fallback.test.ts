@@ -19,7 +19,7 @@ const { defaultSettings } = await import("../app-config/defaults");
 // defaultRequestStats——那个导出可能被别的测试文件的 mock.module 换掉(实测会跨文件泄漏)。
 const { clearAppErrors, recentAppErrors } = await import("../observability/app-errors");
 const { attachOcrToImageParts } = await import("./auxiliary");
-const { deepSeekOcrMissingKeyMessage } = await import("../media/ocr");
+const { ocrDocEngineMissingConfigMessage } = await import("../media/ocr");
 
 const DATA_URL = "data:image/png;base64,aWNvbg==";
 /** 每条出网请求的路径(用来数「这条通道到底调没调」)。 */
@@ -58,6 +58,8 @@ afterAll(async () => {
 const TEXT_ONLY_MODEL = { id: "text-model", modelId: "gpt-4o-mini-text", name: "Text only", inputModalities: ["TEXT"] } as any;
 const VISION_MODEL = { id: "vision-model", modelId: "gpt-4o", name: "Vision", inputModalities: ["TEXT", "IMAGE"] } as any;
 
+/** ocrEnabled 现在表达"引擎选 DeepSeek",不再是独立的开关——引擎枚举是单源,
+ *  其余字段(Key/purpose)仍然各自独立。 */
 function configure(opts: {
   ocrEnabled?: boolean;
   apiKey?: string;
@@ -80,6 +82,7 @@ function configure(opts: {
     }],
     chatModelId: "text-model",
     ocrModelId: opts.ocrModelId === null ? "" : "vision-model",
+    ocrDocEngine: opts.ocrEnabled ? "deepseek" : "none",
     deepseekOcrEnabled: opts.ocrEnabled ?? false,
     deepseekOcrApiKey: opts.apiKey ?? "",
     deepseekOcrPurpose: "text_recognition",
@@ -99,14 +102,14 @@ async function ocrOne() {
 
 beforeEach(() => configure());
 
-test("开关关(默认):与引入 DeepSeek 前逐字一致——只走视觉模型,一次官方请求都不发", async () => {
+test("文档解析引擎为 none(默认):与引入外部引擎前逐字一致——只走视觉模型,一次官方请求都不发", async () => {
   const metadata = await ocrOne();
   expect(calls).toEqual(["/v1/chat/completions"]);
   expect(metadata.ocrText).toBe("视觉模型读出的文字");
   expect(metadata.ocrStatus).toBe("done");
 });
 
-test("开关开 + Key 已填:官方 OCR 为主引擎,视觉模型完全不参与", async () => {
+test("引擎选 deepseek + Key 已填:官方 OCR 为主引擎,视觉模型完全不参与", async () => {
   configure({ ocrEnabled: true, apiKey: "sk-ocr" });
   const metadata = await ocrOne();
   expect(calls).toEqual(["/v1/tools/ocr"]);
@@ -115,7 +118,7 @@ test("开关开 + Key 已填:官方 OCR 为主引擎,视觉模型完全不参与
   expect(recentAppErrors()).toHaveLength(0);
 });
 
-test("开关开 + 官方 OCR 报错:自动回落视觉模型,并在错误中心留下降级痕迹", async () => {
+test("引擎选 deepseek + 官方 OCR 报错:自动回落视觉模型,并在错误中心留下降级痕迹", async () => {
   configure({ ocrEnabled: true, apiKey: "sk-ocr" });
   ocrStatus = 402;
   ocrBody = { error: { message: "Insufficient Balance" } };
@@ -123,12 +126,12 @@ test("开关开 + 官方 OCR 报错:自动回落视觉模型,并在错误中心�
   expect(calls).toEqual(["/v1/tools/ocr", "/v1/chat/completions"]);
   expect(metadata.ocrText).toBe("视觉模型读出的文字");
   expect(metadata.ocrStatus).toBe("done");
-  const fallback = recentAppErrors().find((entry) => entry.code === "deepseek_ocr_fallback");
+  const fallback = recentAppErrors().find((entry) => entry.code === "ocr_engine_fallback");
   expect(fallback?.severity).toBe("info");
   expect(fallback?.message).toContain("已回落视觉模型");
 });
 
-test("开关开 + 官方 OCR 一个字都没识别出来:同样算失败,回落视觉模型而不是写空文本", async () => {
+test("引擎选 deepseek + 官方 OCR 一个字都没识别出来:同样算失败,回落视觉模型而不是写空文本", async () => {
   configure({ ocrEnabled: true, apiKey: "sk-ocr" });
   ocrBody = { page_count: 2, pages: [{ index: 0, text: "  " }, { index: 1, text: "" }] };
   const metadata = await ocrOne();
@@ -136,12 +139,12 @@ test("开关开 + 官方 OCR 一个字都没识别出来:同样算失败,回落�
   expect(metadata.ocrText).toBe("视觉模型读出的文字");
 });
 
-test("开关开但 Key 没填:直接给人话错误,不换引擎、不静默用视觉模型顶上", async () => {
+test("引擎选 deepseek 但 Key 没填:直接给人话错误,不换引擎、不静默用视觉模型顶上", async () => {
   configure({ ocrEnabled: true, apiKey: "  " });
   const metadata = await ocrOne();
   expect(calls).toEqual([]);
   expect(metadata.ocrStatus).toBe("failed");
-  expect(metadata.ocrError).toBe(deepSeekOcrMissingKeyMessage());
+  expect(metadata.ocrError).toBe(ocrDocEngineMissingConfigMessage("deepseek"));
 });
 
 test("官方 OCR 失败且没有可回落的 OCR 模型:把两截原因一起说出来,别让人只看到「未配置」", async () => {

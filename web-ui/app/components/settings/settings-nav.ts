@@ -57,6 +57,7 @@ export const SETTINGS_NAV = [
     children: [
       { id: "providers", labelKey: "settings:subnav.models.providers" },
       { id: "scenes", labelKey: "settings:subnav.models.scenes" },
+      { id: "scene-settings", labelKey: "settings:subnav.models.scene_settings" },
     ],
   },
   {

@@ -1,9 +1,9 @@
-// workspace/labeling.ts — 完整性标签管理(icacls 包装,免提权,Windows 专用)
+// workspace/labeling.ts — 完整性标签管理(原生 API,免提权,Windows 专用)
 //
 // 职责:把目录在 Low/Medium 完整性标签之间切换,并维护 pc-data/sandbox-labels.json
 // 记录"当前被我们标成 Low 的目录清单"。这份清单有两个用途:
 //   1. 快路径——标签是粘性文件系统状态,标过一次会一直在;清单里已有的目录下次
-//      启动不再重复 icacls(对大目录的递归传播耗时可达秒级,每次启动都跑不可接受);
+//      启动不再重复传播标签(大目录的继承传播耗时可达秒级,每次启动都跑不可接受);
 //   2. 还原路径——用户关掉受限档后,下一次 Medium 启动按清单把标签还原回 Medium,
 //      不让用户目录长期停留在低完整性级别(Low 标签不削弱 DACL,但语义上应还原)。
 //
@@ -12,14 +12,15 @@
 //   - (OI)(CI) 继承会传播到既有子文件(老文件不会"留在 Medium 上写不进去");
 //   - Medium 进程写 Low 目录照常——所以"标注后 spawn 失败、以 Medium 继续跑"无害。
 //
-// 纪律:spawnSync 一律用参数数组,目录路径(含用户自选的 folder 工作区 root)绝不拼进
-// 命令字符串;标签操作全部 best-effort,单目录失败记录、不中断其余目录。
+// 通过 LABEL_SECURITY_INFORMATION 仅修改完整性标签,不动 DACL/owner/audit。
+// 标签操作全部 best-effort,单目录失败记录、不中断其余目录。
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { conversationsDbPath } from "../foundation/paths";
+import { readWindowsIntegrityLabel, setWindowsIntegrityLabel } from "./windows-integrity-label";
 
 export interface SandboxLabelOutcome {
   /** 操作成功的目录 */
@@ -44,18 +45,7 @@ function isWindows(): boolean {
   return process.platform === "win32";
 }
 
-/** icacls 参数数组形态——安全纪律:路径只走 argv,不进命令字符串。 */
-function icacls(dir: string, level: "L" | "M"): { code: number | null; stderr: string } {
-  if (!isWindows()) return { code: null, stderr: "not windows" };
-  const proc = Bun.spawnSync({
-    cmd: ["icacls", dir, "/setintegritylevel", `(OI)(CI)${level}`],
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  return { code: proc.exitCode, stderr: proc.stderr.toString() };
-}
-
-/** 批量设置完整性标签。目录不存在记失败;icacls 非零退出记失败;彼此独立、不中断。 */
+/** 批量设置完整性标签。目录不存在或原生调用失败记失败;彼此独立、不中断。 */
 export function setIntegrityLabels(dirs: Iterable<string>, level: "low" | "medium"): SandboxLabelOutcome {
   const started = Date.now();
   const seen = new Set<string>();
@@ -69,25 +59,23 @@ export function setIntegrityLabels(dirs: Iterable<string>, level: "low" | "mediu
       failed.push({ dir, error: "directory does not exist" });
       continue;
     }
-    const result = icacls(dir, level === "low" ? "L" : "M");
-    if (result.code === 0) labeled.push(dir);
-    else failed.push({ dir, error: result.code === null ? result.stderr : `icacls exit ${result.code}` });
+    try {
+      if (!isWindows()) throw new Error("not windows");
+      setWindowsIntegrityLabel(dir, level);
+      labeled.push(dir);
+    } catch (error) {
+      failed.push({ dir, error: error instanceof Error ? error.message : String(error) });
+    }
   }
   return { labeled, failed, durationMs: Date.now() - started };
 }
 
-/** 查询单个目录当前的完整性标签。icacls 输出按 OEM 代码页编码,但标签行
- *  ("Mandatory Label\Low Mandatory Level")是纯 ASCII,任意代码页下按子串匹配即可。
- *  注意:Medium 是隐式默认,从未标注过的目录没有标签行 ⇒ 读回 "unknown"
- *  (不算错——"unknown" 对调用方的语义只是"需要标注/重新标注")。
- *  其余判不出情形(unusual 标签/解析失败)同样返回 "unknown"。 */
+/** 直接查询内核安全描述符,不触发首次 spawn 的数秒开销,也不依赖系统语言。
+ *  隐式 Medium、未知标签、查询失败都返回 unknown,不会绕过启动时的实测检查。 */
 export function readIntegrityLabel(dir: string): "low" | "medium" | "unknown" {
   if (!isWindows() || !existsSync(dir)) return "unknown";
-  const proc = Bun.spawnSync({ cmd: ["icacls", dir], stdout: "pipe", stderr: "ignore" });
-  const output = proc.stdout.toString("latin1");
-  if (output.includes("Low Mandatory Level")) return "low";
-  if (output.includes("Medium Mandatory Level")) return "medium";
-  return "unknown";
+  try { return readWindowsIntegrityLabel(dir); }
+  catch { return "unknown"; }
 }
 
 // ---- 记录文件(sandbox-labels.json) ----
@@ -133,7 +121,7 @@ export function restoreLabelsFromRecord(dataDir: string): SandboxLabelOutcome | 
  *  managed 型根在 dataDir/workspaces/ 下,随 dataDir 整体标注,不用单独收集;
  *  ssh 型边界根在远端,本机标不了。 */
 export function collectFolderWorkspaceRoots(dbPath: string = conversationsDbPath): string[] {
-  if (!isWindows() || !existsSync(dbPath)) return [];
+  if (!existsSync(dbPath)) return [];
   let db: Database;
   try {
     db = new Database(dbPath, { readonly: true });
@@ -148,7 +136,7 @@ export function collectFolderWorkspaceRoots(dbPath: string = conversationsDbPath
     const rows = db
       .prepare("SELECT root FROM pc_workspace WHERE type = 'folder' AND root != ''")
       .all() as { root: string }[];
-    return rows.map((row) => row.root).filter((root) => isAbsoluteWindowsPath(root));
+    return rows.map((row) => row.root).filter((root) => process.platform === "win32" ? isAbsoluteWindowsPath(root) : root.startsWith("/"));
   } catch {
     return [];
   } finally {

@@ -5,6 +5,9 @@
 import { existsSync } from "node:fs";
 import type { Assistant, JsonValue, Provider, ProxyConfig, SearchService } from "../../foundation/types";
 import type { Settings } from "../../foundation/types/settings";
+import { normalizeOrchestratorConfig } from "../../foundation/types/settings/orchestrator-config";
+import { MINERU_MODEL_VERSIONS, OCR_DOC_ENGINES, normalizeMineruTimeoutSeconds } from "../../foundation/types/settings/ocr-config";
+import { PADDLE_OCR_MODELS } from "../../media/ocr-paddle";
 import { validateSubagentPatch } from "../../foundation/types/settings/subagent-config";
 import { validateAgentLoopPatch } from "../../foundation/types/settings/agent-loop-config";
 import { defaultContextBudgetConfig, normalizeContextBudgetConfig } from "../../foundation/types/settings/context-budget-config";
@@ -243,11 +246,17 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
     return json({ status: "ok" });
   }
   if (path === "settings/assistant/model" && request.method === "POST") {
-    const body = await readJson<{ assistantId: string; modelId: string }>(request);
+    const body = await readJson<{ assistantId: string; modelId?: string; agentModelPreset?: "model" | "orchestrator" }>(request);
+    if (!state.settings.assistants.some(assistant => assistant.id === body.assistantId)) return error("Assistant not found", 404);
+    if (body.agentModelPreset !== undefined && !["model", "orchestrator"].includes(body.agentModelPreset)) return error("Invalid agentModelPreset", 400);
+    if (body.modelId === undefined && body.agentModelPreset === undefined) return error("No model selection", 400);
     updateSettings({
       ...state.settings,
       assistants: state.settings.assistants.map((assistant) =>
-        assistant.id === body.assistantId ? { ...assistant, chatModelId: body.modelId } : assistant,
+        assistant.id === body.assistantId ? { ...assistant,
+          ...(body.modelId !== undefined ? {chatModelId:body.modelId} : {}),
+          agentModelPreset:body.agentModelPreset ?? "model",
+        } : assistant,
       ),
     });
     return json({ status: "ok" });
@@ -982,6 +991,13 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
     });
     return json({ status: "deleted" });
   }
+  if (path === "settings/orchestrator" && request.method === "POST") {
+    const body = await readJson<Record<string, unknown>>(request);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return error("Orchestrator settings must be an object", 400);
+    const orchestrator = normalizeOrchestratorConfig({ ...state.settings.orchestrator, ...body });
+    updateSettings({ ...state.settings, orchestrator });
+    return json({ status: "ok", orchestrator: state.settings.orchestrator });
+  }
   if (path === "settings/default-models" && request.method === "POST") {
     const body = await readJson<Partial<Settings>>(request);
     // 嵌入/重排场景档决定记忆召回与重排结果:换模型后旧召回声明与冻结快照必须作废,
@@ -998,7 +1014,11 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
       translateModeId: String(body.translateModeId ?? state.settings.translateModeId),
       imageGenerationModelId: String(body.imageGenerationModelId ?? state.settings.imageGenerationModelId),
       ocrModelId: String(body.ocrModelId ?? state.settings.ocrModelId),
-      // DeepSeek 官方 OCR(OCR 栏目下的可选引擎,PC-only):
+      // 文档解析引擎(PC-only):写入侧只认值域内的引擎名,未知值不动现值(与 purpose 同口径)。
+      ocrDocEngine: typeof body.ocrDocEngine === "string" && (OCR_DOC_ENGINES as readonly string[]).includes(body.ocrDocEngine)
+        ? body.ocrDocEngine
+        : state.settings.ocrDocEngine,
+      // DeepSeek 官方 OCR(引擎选 deepseek 时使用,PC-only):
       // · 布尔缺省不动现值(与 chatAutoCompact 同口径,老前端/部分调用不回传)
       // · Key 只做 trim,不做「非空才能开」的写入侧校验——判定口径在 media/ocr.ts 单点,
       //   没填 Key 时由 OCR 调用给出人话错误(报错档语义,与 ocrModelId 未配置同款)
@@ -1010,6 +1030,18 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
         : body.deepseekOcrPurpose === "text_recognition"
           ? "text_recognition"
           : state.settings.deepseekOcrPurpose,
+      // PaddleOCR / MinerU 凭据与选项:同口径字段合并,值域外的枚举/数字回落现值。
+      paddleOcrToken: String(body.paddleOcrToken ?? state.settings.paddleOcrToken ?? "").trim(),
+      paddleOcrModel: (PADDLE_OCR_MODELS as readonly string[]).includes(String(body.paddleOcrModel ?? ""))
+        ? String(body.paddleOcrModel)
+        : state.settings.paddleOcrModel,
+      mineruApiKey: String(body.mineruApiKey ?? state.settings.mineruApiKey ?? "").trim(),
+      mineruModelVersion: (MINERU_MODEL_VERSIONS as readonly string[]).includes(String(body.mineruModelVersion ?? ""))
+        ? String(body.mineruModelVersion)
+        : state.settings.mineruModelVersion,
+      mineruTimeoutSeconds: Number.isFinite(Number(body.mineruTimeoutSeconds))
+        ? normalizeMineruTimeoutSeconds(body.mineruTimeoutSeconds)
+        : state.settings.mineruTimeoutSeconds,
       compressModelId: String(body.compressModelId ?? state.settings.compressModelId),
       // 聊天模式自动压缩开关:缺省不动现值(老前端不回传布尔);非布尔值同样保持现值。
       chatAutoCompact: typeof body.chatAutoCompact === "boolean" ? body.chatAutoCompact : state.settings.chatAutoCompact,
@@ -1515,14 +1547,14 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
     return json({ status: "ok", preferredPort, requiresRestart: true });
   }
   if (path === "settings/sandbox-restricted" && request.method === "POST") {
-    // 受限沙盒开关(S2b):机制是 Windows 低完整性降级,别的部署形态没有这条链路。
+    // Windows MIC and Linux Landlock both consult this setting at startup.
     // 容器:档位由挂载表决定(:rw/:ro + read_only,RIKKAHUB_SANDBOX 只做声明与探针),
     // 应用内开关会给人"改了会生效"的假象,直接拒写并指出出路(同 port)。
     if (RUNNING_IN_CONTAINER) {
       return error("容器部署的沙盒档位由挂载表决定(compose 的 :rw/:ro 与 read_only),应用内开关不生效。", 400);
     }
-    if (process.platform !== "win32") {
-      return error("受限沙盒目前仅支持 Windows 部署(低完整性机制)。", 400);
+    if (process.platform !== "win32" && process.platform !== "linux") {
+      return error("受限沙盒目前支持 Windows 和 Linux 原生部署。", 400);
     }
     const body = await readJson<{ sandboxRestricted?: boolean }>(request).catch(
       () => ({}) as { sandboxRestricted?: boolean },
@@ -1534,12 +1566,12 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
     return json({ status: "ok", sandboxRestricted, requiresRestart: true });
   }
   if (path === "settings/sandbox-extra-dirs" && request.method === "POST") {
-    // 受限沙盒的额外可写目录(全局)。与开关同款:Windows 低完整性专属,容器由挂载表决定。
+    // Native platforms grant extra directories on the next restricted launch.
     if (RUNNING_IN_CONTAINER) {
       return error("容器部署的可写范围由挂载表决定(compose 的 :rw 挂载),应用内目录声明不生效。", 400);
     }
-    if (process.platform !== "win32") {
-      return error("受限沙盒目前仅支持 Windows 部署(低完整性机制)。", 400);
+    if (process.platform !== "win32" && process.platform !== "linux") {
+      return error("受限沙盒目前支持 Windows 和 Linux 原生部署。", 400);
     }
     const body = await readJson<{ dirs?: unknown }>(request).catch(
       () => ({}) as { dirs?: unknown },

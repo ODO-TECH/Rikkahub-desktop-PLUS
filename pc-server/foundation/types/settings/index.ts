@@ -1,3 +1,4 @@
+import type { OrchestratorConfig } from "./orchestrator-config";
 import type { AgentLoopSettings } from "./agent-loop-config";
 import type { AppConfig } from "./app-config";
 import type { ContextBudgetConfig } from "./context-budget-config";
@@ -43,6 +44,8 @@ export interface Settings
     MediaGenerationConfig {
   /** PC-only：子智能体派遣设置（见 subagent-config.ts）。导出安卓备份时剥离。 */
   subagent: SubagentConfig;
+  /** PC-only: optional planner/executor phase routing, disabled by default. */
+  orchestrator?: OrchestratorConfig;
   /** PC-only：工作区工具面契约开关(行号读取/重读去重/动态工具发现)。导出安卓备份时剥离。 */
   workspaceTools: WorkspaceToolsConfig;
   /** PC-only：自主循环(运行底座/判定表/传输重试)。默认关闭，导出安卓备份时剥离。 */
@@ -60,6 +63,7 @@ export interface Settings
 }
 
 export type * from "./agent-loop-config";
+export type * from "./orchestrator-config";
 export type * from "./app-config";
 export type * from "./context-budget-config";
 export type * from "./context-tools-config";
@@ -70,6 +74,7 @@ export type * from "./memory-config";
 export type * from "./memory-experiment-config";
 export type * from "./memory-vector-config";
 export type * from "./model-config";
+export type * from "./ocr-config";
 export type * from "./ptc-config";
 export type * from "./mood-experiment-config";
 export type * from "./model-layer";

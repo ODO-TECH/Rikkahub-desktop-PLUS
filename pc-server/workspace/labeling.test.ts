@@ -1,6 +1,6 @@
 // labeling.test.ts — 完整性标签管理单测(全程免提权,临时目录,Windows 专用其余跳过)
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
@@ -64,6 +64,43 @@ suite("setIntegrityLabels / readIntegrityLabel", () => {
     mkdirSync(child, { recursive: true });
     expect(readIntegrityLabel(child)).toBe("low");
   });
+
+  test("native labeling propagates to existing files without changing their contents or DACL", () => {
+    const dir = makeDir(), saved = makeDir();
+    const child = join(dir, "existing", "nested"), file = join(child, "payload.txt");
+    mkdirSync(child, { recursive: true });
+    writeFileSync(file, "existing content");
+    const snapshot = (name: string) => {
+      const path = join(saved, name);
+      const result = Bun.spawnSync(["icacls", dir, "/save", path, "/T", "/Q"], { stdout: "ignore", stderr: "pipe" });
+      expect(result.exitCode).toBe(0);
+      // icacls /save includes the mandatory SACL when one exists. Compare the
+      // unchanged DACL independently of the intentionally changed label.
+      return readFileSync(path, "utf16le").replace(/S:[^\r\n]*/g, "");
+    };
+    const original = snapshot("before.acl");
+    labelLow(dir);
+    expect(readIntegrityLabel(child)).toBe("low");
+    expect(readIntegrityLabel(file)).toBe("low");
+    expect(snapshot("low.acl")).toBe(original);
+    expect(setIntegrityLabels([dir], "medium").failed).toEqual([]);
+    expect(readIntegrityLabel(child)).toBe("medium");
+    expect(readIntegrityLabel(file)).toBe("medium");
+    expect(snapshot("medium.acl")).toBe(original);
+    expect(readFileSync(file, "utf8")).toBe("existing content");
+  }, 15000);
+
+  test("native labels interoperate with icacls on Unicode paths and detect subsequent changes", () => {
+    const parent = makeDir(), dir = join(parent, "现有目录 with spaces");
+    mkdirSync(dir);
+    labelLow(dir);
+    expect(readIntegrityLabel(dir)).toBe("low");
+    const result = Bun.spawnSync(["icacls", dir, "/setintegritylevel", "(OI)(CI)M"], { stdout: "ignore", stderr: "pipe" });
+    expect(result.exitCode).toBe(0);
+    expect(readIntegrityLabel(dir)).toBe("medium");
+    labelLow(dir);
+    expect(readIntegrityLabel(dir)).toBe("low");
+  }, 15000);
 
   test("不存在的目录记失败,不影响其余目录", () => {
     const ok = makeDir();
@@ -159,5 +196,18 @@ suite("collectFolderWorkspaceRoots", () => {
     const db = new Database(dbPath);
     db.close();
     expect(collectFolderWorkspaceRoots(dbPath)).toEqual([]);
+  });
+});
+
+(process.platform === "linux" ? describe : describe.skip)("POSIX folder workspace roots", () => {
+  test("includes local absolute roots and excludes SSH/managed/relative roots", () => {
+    const path = join(makeDir(), "linux-workspaces.db");
+    const db = new Database(path);
+    db.exec("CREATE TABLE pc_workspace (id TEXT PRIMARY KEY, type TEXT, root TEXT)");
+    for (const [id, type, root] of [["a", "folder", "/home/dev/project"], ["b", "folder", "relative"], ["c", "ssh", "/remote"], ["d", "managed", "/managed"]]) {
+      db.query("INSERT INTO pc_workspace VALUES (?, ?, ?)").run(id!, type!, root!);
+    }
+    db.close();
+    expect(collectFolderWorkspaceRoots(path)).toEqual(["/home/dev/project"]);
   });
 });

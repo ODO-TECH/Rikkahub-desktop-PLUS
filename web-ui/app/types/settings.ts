@@ -167,6 +167,7 @@ export interface McpToolOverride {
 }
 
 export interface AssistantProfile {
+  agentModelPreset?: import("@server/foundation/types/settings").AgentModelPreset;
   id: string;
   chatModelId?: string | null;
   reasoningLevel?: string | null;

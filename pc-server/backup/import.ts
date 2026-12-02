@@ -160,10 +160,19 @@ export const PC_ONLY_SETTINGS_PRESERVED_ON_ANDROID_IMPORT = [
   // 模型场景档与 PC 先行开关
   "chatAutoCompact",
   "titleGenerationEnabled",
-  // DeepSeek 官方 OCR(OCR 栏目下的可选引擎):安卓无对应字段,且 apiKey 属凭据。
+  // 百万鬼夜行(Planner/Executor 双模型)是 PC 工作区 Agent 能力,安卓无对应字段。
+  "orchestrator",
+  // OCR 引擎选择与各引擎凭据:安卓无对应字段。凭据(paddleOcrToken / mineruApiKey /
+  // deepseekOcrApiKey)跨端导出时在 export.ts 剥掉;非敏感的引擎选择与选项保留往返。
+  "ocrDocEngine",
   "deepseekOcrEnabled",
   "deepseekOcrApiKey",
   "deepseekOcrPurpose",
+  "paddleOcrToken",
+  "paddleOcrModel",
+  "mineruApiKey",
+  "mineruModelVersion",
+  "mineruTimeoutSeconds",
   "promptOptimizeModelId",
   "promptOptimizePrompt",
   "embeddingModelId",

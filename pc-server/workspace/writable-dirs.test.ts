@@ -1,17 +1,19 @@
 // writable-dirs.test.ts — 沙盒额外可写目录的规范化与危险根拦截(Windows 专用,其余跳过)
 // 这些校验在保存前拦住"手滑把 C:\ 标成 Low",标注动作本身由 labeling.test.ts 覆盖。
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   collectDeclaredWritableDirs,
   normalizeSandboxWritableDirs,
   rejectWritableDirReason,
+  rejectPosixWritableDirReason,
 } from "./writable-dirs";
 
 const onWindows = process.platform === "win32";
 const suite = onWindows ? describe : describe.skip;
+const linuxSuite = process.platform === "linux" ? describe : describe.skip;
 
 const tempDirs: string[] = [];
 
@@ -29,6 +31,24 @@ afterAll(() => {
       // 残留无害
     }
   }
+});
+
+linuxSuite("POSIX writable directory grants", () => {
+  test("canonicalizes symlinks, preserves case, and rejects files/nonexistent/relative paths", () => {
+    const base = makeDir();
+    const first = join(base, "First"), second = join(base, "first"), link = join(base, "alias");
+    mkdirSync(first); mkdirSync(second); symlinkSync(first, link);
+    writeFileSync(join(base, "file"), "data");
+    const result = normalizeSandboxWritableDirs([first, second, link, "relative", join(base, "missing"), join(base, "file")]);
+    expect(result.dirs).toEqual([first, second]);
+    expect(result.invalid).toHaveLength(3);
+  });
+  test("rejects broad grants and symlinks pointing at a protected root", () => {
+    for (const path of ["/", "/home", "/tmp", "/etc", "/mnt/d"]) expect(rejectPosixWritableDirReason(path)).not.toBeNull();
+    const link = join(makeDir(), "root-link");
+    symlinkSync("/", link);
+    expect(normalizeSandboxWritableDirs([link]).invalid).toEqual([link]);
+  });
 });
 
 suite("normalizeSandboxWritableDirs", () => {

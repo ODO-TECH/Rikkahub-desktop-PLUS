@@ -8,6 +8,8 @@
 // 压在 bootstrap 关键路径上 —— 用户说的"每次启动都要卡一会"主要就是这 3 秒。
 // 2026-11-28 Bun 1.4.5 / Windows 复测：三次独立进程的首次同步段为 3.34s、3.82s、
 // 15.06s（末次后续调用也升至 5.01s，记录为环境抖动）；首次停顿仍在，保留 Worker 垫刀。
+// 3.1s),同机 Node 首次 spawn 仅 24ms。沙盒准备进程的 CreateProcessAsUserW 同样受影响；
+// 预热必须早于 Low 启动,否则它先在主线程付出几秒,bootstrap 前的旧调用点来不及覆盖。
 //
 // 对策:进程一起来就在独立线程里做一次丢弃式 spawn,让那条线程吃掉停顿。对照实验:线程里
 // spawn 时主线程 200ms 后的首次 spawn 只要 25ms 且子进程输出正确;线程只建不 spawn 时主线程
@@ -19,19 +21,32 @@
 
 /** worker 源码:起一个立刻退出的子进程,等它退出后报个平安。 */
 const WARM_SOURCE = `
-const proc = Bun.spawn(["cmd", "/c", "exit"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+const executable = (process.env.SystemRoot || "C:\\\\Windows") + "\\\\System32\\\\cmd.exe";
+postMessage("spawning");
+const proc = Bun.spawn([executable, "/d", "/c", "exit"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
 await proc.exited;
 postMessage("warm");
 `;
 
-/** 幂等:进程内只垫一次刀。非 Windows 或任何失败一律静默,顶多是回到旧的 3.1s。 */
-export function primeFirstSpawn(): void {
-  if (primeFirstSpawn.done || process.platform !== "win32") return;
-  primeFirstSpawn.done = true;
+let starting: Promise<void> | undefined;
+
+/** Wait only until the worker begins the first spawn, never for its slow exit.
+ * A message handoff replaces timing guesses; failure merely loses the speedup.
+ * Normal callers continue after a bounded handshake even if workers fail. */
+export function primeFirstSpawn(): Promise<void> {
+  if (process.platform !== "win32") return Promise.resolve();
+  if (starting) return starting;
+  let started!: () => void;
+  starting = new Promise<void>(resolve => { started = resolve; });
+  const handshake = setTimeout(started, 1000);
+  const release = () => { clearTimeout(handshake); started(); };
   try {
     const worker = new Worker(URL.createObjectURL(new Blob([WARM_SOURCE], { type: "text/javascript" })), { type: "module" });
-    const retire = () => { void worker.terminate(); };
-    worker.onmessage = retire;
+    const retire = () => { release(); clearTimeout(backstop); void worker.terminate(); };
+    worker.onmessage = event => {
+      if (event.data === "spawning") release();
+      else retire();
+    };
     worker.onerror = retire;
     // 垫刀线程跑完就该收线(它只为吸收那 3 秒,常驻只会多占一份线程内存);若它连消息都回不来,
     // 15s 兜底强制收线。定时器 unref,绝不拖住退出。
@@ -39,6 +54,7 @@ export function primeFirstSpawn(): void {
     if (typeof backstop === "object" && "unref" in backstop) backstop.unref();
   } catch {
     // 垫刀失败绝不影响启动。
+    release();
   }
+  return starting;
 }
-primeFirstSpawn.done = false;

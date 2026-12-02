@@ -10,6 +10,13 @@ import { defaultContextToolsConfig } from "../foundation/types/settings/context-
 import { defaultDebugServerConfig } from "../foundation/types/settings/debug-server-config";
 import { defaultPtcConfig } from "../foundation/types/settings/ptc-config";
 import { defaultResultClipConfig } from "../foundation/types/settings/result-clip-config";
+import { defaultOrchestratorConfig } from "../foundation/types/settings/orchestrator-config";
+import {
+  DEFAULT_MINERU_MODEL_VERSION,
+  DEFAULT_MINERU_TIMEOUT_SECONDS,
+  DEFAULT_OCR_DOC_ENGINE,
+} from "../foundation/types/settings/ocr-config";
+import { DEFAULT_PADDLE_OCR_MODEL } from "../media/ocr-paddle";
 import { defaultSubagentConfig } from "../foundation/types/settings/subagent-config";
 import { defaultWorkspaceToolsConfig } from "../foundation/types/settings/workspace-tools-config";
 import { id } from "../foundation/utils";
@@ -125,11 +132,20 @@ export function defaultSettings(): Settings {
     translateThinkingBudget: 0,
     imageGenerationModelId: "",
     ocrModelId: "",
-    // DeepSeek 官方 OCR(PC-only,默认关):关闭时 OCR 只走 ocrModelId 视觉模型,与引入前逐字一致。
-    // 开启即按页计费(1.5 元/1000 页),所以绝不默认开、也绝不默认带上 Key。
+    // 文档解析引擎(PC-only,默认 none = 只用视觉模型):老库迁移见
+    // foundation/types/settings/ocr-config.ts 的 migrateOcrDocEngine。
+    ocrDocEngine: DEFAULT_OCR_DOC_ENGINE,
+    // DeepSeek 官方 OCR:开启即按页计费(1.5 元/1000 页),所以绝不默认开、也绝不默认带 Key。
     deepseekOcrEnabled: false,
     deepseekOcrApiKey: "",
     deepseekOcrPurpose: "text_recognition",
+    // PaddleOCR 官方托管 API:端点写死在 media/ocr-paddle.ts,用户只需 token + 选模型。
+    paddleOcrToken: "",
+    paddleOcrModel: DEFAULT_PADDLE_OCR_MODEL,
+    // MinerU(PC-only):v4 精准解析 API,凭据只有一个 token。
+    mineruApiKey: "",
+    mineruModelVersion: DEFAULT_MINERU_MODEL_VERSION,
+    mineruTimeoutSeconds: DEFAULT_MINERU_TIMEOUT_SECONDS,
     compressModelId: DEFAULT_AUTO_MODEL_ID,
     // 自动压缩默认关:它会静默调用压缩模型(可能计费),只在用户主动打开后生效。
     // 关闭时上下文接近上限仍由最后一条回复后的提示条提醒手动压缩。
@@ -137,6 +153,7 @@ export function defaultSettings(): Settings {
     // 子智能体(PC-only):默认关。开关/并发/任务上限/token 预算/子面工具,见
     // foundation/types/settings/subagent-config.ts(区间校验与默认值单源)。
     subagent: defaultSubagentConfig(),
+    orchestrator: defaultOrchestratorConfig(),
     // 工作区工具面契约(PC-only):默认全关,关闭时 read/edit 输出与历史逐字一致。
     workspaceTools: defaultWorkspaceToolsConfig(),
     // 上下文预算与工具输出老化(PC-only):默认全关,关闭时请求逐字节与引入前一致。

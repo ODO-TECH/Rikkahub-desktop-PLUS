@@ -1,7 +1,7 @@
 # RDP 群蜂（Swarm）实施方案
 
 > 状态：草案，待用户拍板（见 §8）。批准后按 §5 的 M1 开工。
-> 目标仓库：`rikkahub-alpha`（RDP 主线）。`rikkahub-cirno` / `rikkahub-reimu` 的 `agent-kernel/src` 与 `pc-server/kernel-engine` 与 alpha 字节一致，改动后续同步即可。
+> 目标仓库：`rikkahub-alpha`（RDP 主线，0.2.3 在此开发）。`rikkahub-suika` 与 `rikkahub-reimu` 已归档（功能已并入 alpha，不再同步），本方案只在 alpha 上实施。
 > 姊妹文档：[plan-orchestrator.md](plan-orchestrator.md)（双模型规划/执行）。**顺序：先做 Orchestrator O1，再做本文 M1**，两者都要改 `driver.ts`，避免并行冲突。
 > 本文只描述方案，未改动任何代码。
 

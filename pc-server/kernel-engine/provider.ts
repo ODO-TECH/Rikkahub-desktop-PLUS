@@ -171,12 +171,14 @@ export class DesktopProvider implements ModelProvider {
     if(provider.type === "claude") {
       const r=await (streaming?readClaudeStreamingRound(response,hooks,assistant,signal):readClaudeJsonRound(response,hooks,assistant));
       text=r.textOut;reasoning=r.thinkingOut;
+      draft.usage=r.usage ?? null;
       wire={protocol:"claude",blocks:r.blocks as Json};
       calls=r.blocks.filter(b=>b.type === "tool_use").map(b=>({id:b.id,name:b.name,arguments:JSON.stringify(b.input ?? {})}));
       if(r.stopReason === "max_tokens") finish="length";
     } else if(provider.type === "google") {
       const r=await(streaming?readGoogleStreamingRound(response,hooks,assistant,signal):readGoogleJsonRound(response,hooks,assistant));
       text=r.textOut;reasoning=r.thinkingOut;
+      draft.usage=r.usage ?? null;
       wire={protocol:"google",blocks:r.modelParts as Json};
       calls=r.functionCalls.map((c:any)=>({id:c.id || crypto.randomUUID(),name:c.name,arguments:JSON.stringify(c.args ?? {})}));
     } else {

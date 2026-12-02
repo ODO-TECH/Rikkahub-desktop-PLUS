@@ -47,16 +47,17 @@ export type PinnedAnnotation = {
 };
 
 /** 注释判别联合(对齐安卓 UIMessageAnnotation)。 */
-export type ExecutionModeAnnotation = { type: "execution_mode"; mode: "agent" | "chat" };
+export type ExecutionModeAnnotation = { type: "execution_mode"; mode: "agent" | "chat"; modelPreset?: "model" | "orchestrator" };
 export type KernelRunAnnotation = { type: "kernel_run"; id: string };
+export type OrchestratorPlanAnnotation = { type: "orchestrator_plan"; plannerRunId: string; at: number };
 export type KernelWireAnnotation = {type:"kernel_wire";callIds:string[];wire:import("./index").JsonValue};
-export type UIMessageAnnotation = KernelWireAnnotation | ExecutionModeAnnotation | KernelRunAnnotation | UrlCitationAnnotation | ModelCallErrorAnnotation | CompactionBoundaryAnnotation | CompactionCutAnnotation | PinnedAnnotation;
+export type UIMessageAnnotation = OrchestratorPlanAnnotation | KernelWireAnnotation | ExecutionModeAnnotation | KernelRunAnnotation | UrlCitationAnnotation | ModelCallErrorAnnotation | CompactionBoundaryAnnotation | CompactionCutAnnotation | PinnedAnnotation;
 
 /** 专题3 批4:PC 注解判别符注册表(联合类型的运行时镜像)。UIMessageAnnotation 新增
  *  成员而不登记于此 = 编译失败(下方双向断言);登记后 android-contract-sync.test.ts
  *  会强制声明其安卓兼容性(安卓已知类型 or 导出过滤黑名单)。这样"新功能忘了惦记
  *  备份契约"会在编译/测试期爆炸,而不是在用户导入 APP 时爆炸。 */
-export const PC_MESSAGE_ANNOTATION_TYPES = ["kernel_wire", "execution_mode", "kernel_run", "url_citation", "model_call_error", "compaction_boundary", "compaction_cut", "pinned"] as const;
+export const PC_MESSAGE_ANNOTATION_TYPES = ["orchestrator_plan", "kernel_wire", "execution_mode", "kernel_run", "url_citation", "model_call_error", "compaction_boundary", "compaction_cut", "pinned"] as const;
 type AssertTrue<T extends true> = T;
 type MutuallyEqual<A extends string, B extends string> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 export type _AnnotationRegistryComplete = AssertTrue<
@@ -368,7 +369,7 @@ export type EngineStatusEventDto =
       busy: true;
       /** awaiting_approval(域4-1):审批挂起期间持续——外显等待,供侧栏/标签双态点
        *  与桌面通知消费。与 events.ts EngineStatus 同构。 */
-      phase: "compacting" | "retrying" | "awaiting_approval";
+      phase: "compacting" | "retrying" | "awaiting_approval" | "planning";
       /** compacting:manual/threshold/overflow;retrying 无。 */
       reason?: string;
       /** retrying:第几次/共几次。 */

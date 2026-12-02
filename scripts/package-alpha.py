@@ -4,8 +4,11 @@ import argparse, hashlib, json, os, shutil, zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = json.loads((ROOT / "alpha-manifest.json").read_text(encoding="utf-8"))["version"]
-RELEASE = ROOT.parent / ("release-" + VERSION)
-NAME = "RikkaHub-" + VERSION + "-windows-x64"
+RELEASE = ROOT.parent / ("reimu-artifacts" if (ROOT / "reimu-manifest.json").exists() else "release-" + VERSION)
+IS_REIMU = (ROOT / "reimu-manifest.json").exists()
+NAME = ("RikkaHub-Reimu-" if IS_REIMU else "RikkaHub-") + VERSION + "-windows-x64"
+SOURCE_PREFIX = "rikkahub-reimu" if IS_REIMU else "rikkahub-alpha"
+SOURCE_ARCHIVE = ("RikkaHub-Reimu-" if IS_REIMU else "RikkaHub-") + VERSION + "-source.zip"
 STAGE = RELEASE / ".portable-stage" / NAME
 EXCLUDED = {".git", "node_modules", ".react-router", ".scratch", ".superpowers", "build", "dist", "target", "pc-data", "alpha-data", "demo-data", "webview2-data", "backups", "alpha-evidence", "pi", "pi-patches", "pi-model-data", "yukkuri-sdk", "demo-profiles", "__pycache__", "mermaid"}
 
@@ -50,7 +53,7 @@ def prepare_stage():
 
 def source_files():
     for current, dirs, files in os.walk(ROOT, followlinks=False):
-        dirs[:] = [d for d in dirs if d not in EXCLUDED and not d.startswith(".alpha") and not (Path(current) / d).is_junction() and not (Path(current) / d).is_symlink() and Path(current) / d != ROOT / "pc-server/assets/bash"]
+        dirs[:] = [d for d in dirs if d not in EXCLUDED and not d.startswith(".alpha") and not (Path(current) / d).is_junction() and not (Path(current) / d).is_symlink() and Path(current) / d not in {ROOT / "pc-server/assets/bash", ROOT / "web-ui/src-tauri/gen"}]
         for name in files:
             p = Path(current) / name
             if name.startswith(".alpha") or name.endswith((".log", ".tmp", ".tsbuildinfo", ".exe", ".nupkg", ".bun-build", ".pyc")) or name in {".env", "alpha-docs-migrate.py", "retired-pi-manifest.json"} or p.is_symlink(): continue
@@ -66,7 +69,7 @@ def write_zip(path, files, root, prefix):
                 # Build scripts require this manifest. Keep portable build metadata,
                 # excluding local source paths, backup paths, and private QA history.
                 metadata = json.loads(p.read_text(encoding="utf-8"))
-                allowed = {"version", "note", "kernel", "desktopAdapter", "defaultExecutionMode", "piCheckoutRequired", "oauthSnapshot", "conversationKind", "executionMode", "releaseDirectory"}
+                allowed = {"version", "note", "kernel", "desktopAdapter", "defaultExecutionMode", "piCheckoutRequired", "oauthSnapshot", "conversationKind", "executionMode", "releaseDirectory", "codename"}
                 archive.writestr(archive_path.as_posix(), json.dumps({key: value for key, value in metadata.items() if key in allowed}, indent=2) + "\n")
             else:
                 archive.write(p, archive_path)
@@ -101,14 +104,14 @@ def main():
     if args.source_only:
         RELEASE.mkdir(exist_ok=True)
         sources = list(source_files())
-        write_zip(RELEASE / ("RikkaHub-" + VERSION + "-source.zip"), sources, ROOT, "rikkahub-alpha")
+        write_zip(RELEASE / SOURCE_ARCHIVE, sources, ROOT, SOURCE_PREFIX)
         print(json.dumps(update_release_manifest(len(sources))))
         return
     files = prepare_stage()
     if args.stage_only:
         print(STAGE); return
     sources = list(source_files())
-    write_zip(RELEASE / ("RikkaHub-" + VERSION + "-source.zip"), sources, ROOT, "rikkahub-alpha")
+    write_zip(RELEASE / SOURCE_ARCHIVE, sources, ROOT, SOURCE_PREFIX)
     write_zip(RELEASE / (NAME + ".zip"), files, STAGE, NAME)
     if args.compact:
         import py7zr

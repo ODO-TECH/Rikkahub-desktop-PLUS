@@ -121,6 +121,7 @@
       "failed": "Compression failed"
     },
     "engine_status": {
+      "planning": "百万鬼夜行 is planning…",
       "compacting": "Compacting context",
       "compacting_auto": "Context near limit, auto-compacting…",
       "compacting_progress": "Compacting context ({{current}}/{{total}})",

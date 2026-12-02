@@ -8,6 +8,7 @@ import { getLatestPlan } from "~/lib/plan-model";
 
 import { PlanPanel } from "~/components/workbench/plan-panel";
 import { PlanPanelToggle } from "~/components/workbench/plan-panel-toggle";
+import { useComposerMode } from "~/hooks/use-composer-mode";
 
 export function ConversationModePicker({
   conversationId,
@@ -17,19 +18,7 @@ export function ConversationModePicker({
   disabled?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
-  const detail = useConversationStore((s) =>
-    conversationId ? s.entries[conversationId]?.detail : undefined,
-  );
-  const chatOnly = conversationId
-    ? detail?.conversationKind === "chat"
-    : params.get("mode") === "chat";
-  const mode = chatOnly
-    ? "chat"
-    : conversationId
-      ? (detail?.executionMode ?? "agent")
-      : params.get("turn") === "chat"
-        ? "chat"
-        : "agent";
+  const { chatOnly, mode } = useComposerMode(conversationId);
   const [pending, setPending] = React.useState(false);
   const change = async (next: "agent" | "chat") => {
     if (mode === next) return;

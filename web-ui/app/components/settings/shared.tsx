@@ -605,6 +605,7 @@ export function SettingsKeyValueList({
  */
 export function SettingsGroup({
   title,
+  titleClassName,
   description,
   action,
   fields = false,
@@ -612,6 +613,8 @@ export function SettingsGroup({
   className,
 }: {
   title?: React.ReactNode;
+  /** 标题字号档;默认是小号分组标题,页内并列的功能(如「百万鬼夜行」)可抬到与行标题同级。 */
+  titleClassName?: string;
   description?: React.ReactNode;
   /** 标题行右侧的次要动作(如「全部恢复默认」)。 */
   action?: React.ReactNode;
@@ -629,7 +632,10 @@ export function SettingsGroup({
             {title != null ? (
               <h2
                 data-settings-label=""
-                className="text-xs font-semibold leading-7 text-[var(--ds-text-secondary)]"
+                className={cn(
+                  "text-xs font-semibold leading-7 text-[var(--ds-text-secondary)]",
+                  titleClassName,
+                )}
               >
                 {title}
               </h2>

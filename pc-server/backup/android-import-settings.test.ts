@@ -331,7 +331,7 @@ describe("安卓导入的 PC-only 保留清单", () => {
       "to-android",
     ) as Record<string, unknown>;
     for (const key of [
-      "proxyConfig", "preferredPort", "sandboxRestricted", "sandboxExtraWritableDirs", "subagent", "workspaceTools",
+      "proxyConfig", "preferredPort", "sandboxRestricted", "sandboxExtraWritableDirs", "subagent", "orchestrator", "workspaceTools",
       "agentLoop", "keybindings",
       "webPasswordHash", "sshDevices", "imAccess", "shellPath",
       "deepseekOcrApiKey",

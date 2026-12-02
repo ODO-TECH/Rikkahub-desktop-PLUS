@@ -31,6 +31,9 @@ use tauri_plugin_shell::{
     ShellExt,
 };
 
+#[cfg(windows)]
+mod lifecycle_job;
+
 /// 界面地址的启动标记包:sidecar 按固定顺序打出 RIKKAHUB_UI_ORIGIN(最终 origin)、
 /// RIKKAHUB_UI_ENTRY(首跳;origin 接力生效时先去旧 origin 的接力页)、RIKKAHUB_PORT。
 /// 界面地址由服务端单源下发(origin 接力换首跳、将来换拨号主机,壳零改动);UI_* 缺失时
@@ -633,6 +636,10 @@ fn spawn_sidecar(
         // auto-port feature impossible, since the env override has higher priority than the
         // user's preferred-port setting.
 
+    #[cfg(windows)]
+    {
+        cmd = cmd.env("RIKKAHUB_SHELL_JOB_NAME", lifecycle_job::name()?);
+    }
     let (mut rx, child) = cmd
         .spawn()
         .map_err(|e| format!("Failed to spawn sidecar: {e}"))?;
@@ -642,7 +649,10 @@ fn spawn_sidecar(
     // `rikkahub-pc.exe` along with it. Without this the sidecar would linger as an orphan
     // holding its port and the next launch would fail to bind.
     #[cfg(windows)]
-    bind_to_kill_on_close_job(child.pid());
+    if let Err(error) = bind_to_kill_on_close_job(child.pid()) {
+        let _ = child.kill();
+        return Err(error);
+    }
 
     // Tracks whether the sidecar process terminated. Used by the readiness loop to detect
     // the "port already owned, our spawn died on EADDRINUSE" failure mode.
@@ -736,60 +746,8 @@ fn spawn_sidecar(
 /// `rikkahub.exe` exits for any reason, including SIGKILL-equivalents. The job is held by an
 /// open HANDLE we deliberately *don't* close so it stays alive for the parent's whole life.
 #[cfg(windows)]
-fn bind_to_kill_on_close_job(child_pid: u32) {
-    use std::mem::size_of;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-        JobObjectExtendedLimitInformation, JOBOBJECT_BASIC_LIMIT_INFORMATION,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_ALL_ACCESS};
-
-    static JOB_HANDLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-
-    unsafe {
-        // Lazily create the singleton job — first sidecar spawn establishes it; later spawns
-        // (e.g. after a data-dir change + restart) attach to the same job.
-        let job_raw = *JOB_HANDLE.get_or_init(|| {
-            let job = CreateJobObjectW(None, windows::core::PCWSTR::null()).unwrap_or_default();
-            if job.is_invalid() {
-                return 0;
-            }
-            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
-                BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
-                    LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let _ = SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const _,
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            let _ = &mut info; // keep alive past the call
-            job.0 as usize
-        });
-        if job_raw == 0 {
-            return;
-        }
-        let job = HANDLE(job_raw as *mut _);
-        let proc = match OpenProcess(PROCESS_ALL_ACCESS, false, child_pid) {
-            Ok(h) => h,
-            Err(err) => {
-                eprintln!("[sidecar:job] OpenProcess failed: {err:?}");
-                return;
-            }
-        };
-        if AssignProcessToJobObject(job, proc).is_err() {
-            eprintln!("[sidecar:job] AssignProcessToJobObject failed (already in a job?)");
-        }
-        // We intentionally close only the per-call process handle, not the job handle —
-        // the job must outlive this function so the OS keeps the kill-on-close semantics.
-        let _ = CloseHandle(proc);
-    }
+fn bind_to_kill_on_close_job(child_pid: u32) -> Result<(), String> {
+    lifecycle_job::bind(child_pid)
 }
 
 #[tauri::command]

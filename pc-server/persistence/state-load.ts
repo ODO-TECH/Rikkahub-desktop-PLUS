@@ -37,6 +37,13 @@ import {
   normalizeMediaUploadS3Config,
 } from "../app-config/media-generation-config";
 import { normalizeSshDevices } from "../ssh/devices";
+import { normalizeOrchestratorConfig } from "../foundation/types/settings/orchestrator-config";
+import {
+  migrateOcrDocEngine,
+  normalizeMineruModelVersion,
+  normalizeMineruTimeoutSeconds,
+} from "../foundation/types/settings/ocr-config";
+import { normalizePaddleOcrModel } from "../media/ocr-paddle";
 import { normalizeSubagentConfig } from "../foundation/types/settings/subagent-config";
 import { normalizeAgentLoopConfig } from "../foundation/types/settings/agent-loop-config";
 import { normalizeContextBudgetConfig } from "../foundation/types/settings/context-budget-config";
@@ -128,6 +135,7 @@ export function normalizeState(input: Partial<State>): State {
   // 条目永远保留(备份恢复带回的旧列表以在场为准)。老数据无该字段 → 空墓碑,行为不变。
   // 子智能体设置(PC-only):存量 state 无该字段或字段损坏 → 逐字段回落默认;
   // 写入侧区间校验在 API,这里只做加载宽容归一。
+  normalized.settings.orchestrator = normalizeOrchestratorConfig(parsedSettings.orchestrator);
   normalized.settings.subagent = normalizeSubagentConfig((parsedSettings as unknown as Record<string, unknown>).subagent);
   // 工作区工具面契约(PC-only):同样加载宽容——老 state 无此键 → 全关,行为不变。
   normalized.settings.workspaceTools = normalizeWorkspaceToolsConfig(
@@ -204,6 +212,7 @@ export function normalizeState(input: Partial<State>): State {
       // S9:工具发现行助手级灰度开关。只认显式 true,缺省/损坏一律 false——
       // 老 state 升级后行为与引入前逐字一致。
       enableToolDiscovery: rest.enableToolDiscovery === true,
+      agentModelPreset: rest.agentModelPreset === "orchestrator" ? "orchestrator" : "model",
     };
   });
   // memorySettings 规范化 + M1 迁移推断:老用户首次升级(settings 无 memorySettings)时,
@@ -302,6 +311,28 @@ export function normalizeState(input: Partial<State>): State {
   normalized.settings.deepseekOcrPurpose = String(normalized.settings.deepseekOcrPurpose ?? "").trim() === "rich_layout_recognition"
     ? "rich_layout_recognition"
     : "text_recognition";
+  // 文档解析引擎(PC-only):三个时代的字段都要收敛(见 migrateOcrDocEngine 注释)。
+  // 迁移必须发生在 deepseekOcrEnabled 归一之后——它读的就是上面刚归一的那个布尔。
+  normalized.settings.ocrDocEngine = migrateOcrDocEngine(
+    normalized.settings.ocrDocEngine,
+    // 旧 ocrEngine 已不在 Settings 类型里,按 unknown 读取——它就是被迁移掉的那个字段。
+    (normalized.settings as unknown as Record<string, unknown>).ocrEngine,
+    normalized.settings.deepseekOcrEnabled,
+  );
+  // 各引擎凭据与选项归一:Token 去首尾空白(空白串 = 未配置),模型与轮询上限只认值域内的值。
+  normalized.settings.paddleOcrToken = String(normalized.settings.paddleOcrToken ?? "").trim();
+  normalized.settings.paddleOcrModel = normalizePaddleOcrModel(normalized.settings.paddleOcrModel);
+  normalized.settings.mineruApiKey = String(normalized.settings.mineruApiKey ?? "").trim();
+  normalized.settings.mineruModelVersion = normalizeMineruModelVersion(normalized.settings.mineruModelVersion);
+  normalized.settings.mineruTimeoutSeconds = normalizeMineruTimeoutSeconds(normalized.settings.mineruTimeoutSeconds);
+  // 旧字段清理:ocrEngine / paddleOcrApiUrl / paddleOcrUseVl 已被 ocrDocEngine 与
+  // paddleOcrModel 取代表达,留着会让「到底看哪个」变成两个事实源。
+  {
+    const legacy = normalized.settings as unknown as Record<string, unknown>;
+    delete legacy.ocrEngine;
+    delete legacy.paddleOcrApiUrl;
+    delete legacy.paddleOcrUseVl;
+  }
   normalized.settings.compressPrompt = normalized.settings.compressPrompt || DEFAULT_COMPRESS_PROMPT;
   normalized.settings.promptOptimizePrompt = normalized.settings.promptOptimizePrompt || DEFAULT_PROMPT_OPTIMIZE_PROMPT;
   // 快速模型收敛(对齐 APP 2.4.16):标题/建议改用统一 fastModelId。老 state 若只有独立的

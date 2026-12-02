@@ -21,10 +21,14 @@ import process from "node:process";
 import type { StoredFile } from "../foundation/types";
 import { reportError } from "../observability/app-errors";
 import {
-  isDeepSeekOcrConfigured,
   isDeepSeekOcrDocument,
-  recognizeFileWithDeepSeekOcr,
+  isMineruDocument,
+  isOcrDocEngineConfigured,
+  ocrDocEngineFromSettings,
+  ocrDocEngineLabel,
+  recognizeFileWithOcr,
 } from "../media/ocr";
+import { isPaddleOcrFile } from "../media/ocr-paddle";
 import {
   extractStoredFileText,
   extractedTextPath,
@@ -80,22 +84,32 @@ const STALL_TIMEOUT_MS = 5 * 60_000;
 export const DEEPSEEK_OCR_SPARSE_CHARS_PER_PAGE = 30;
 
 /**
- * 「本地读不出来 → 升级到 DeepSeek 官方 OCR」的唯一决策点(导出只为让这条花钱的
+ * 「本地读不出来 → 升级到外部 OCR 引擎」的唯一决策点(导出只为让这条花钱的
  * 判定链可被直接断言,业务侧不要在别处复制判据)。
  * 两条来路共用:① 子进程跑完但全文为空/像扫描件;② 本地根本不解析的格式(老 DOC/PPT)。
- * EPUB/纯文本类不在官方格式表内,永不升级;开关关或 Key 未填时恒为 null(行为与引入前一致)。
+ * 引擎为 vision 时恒为 null(行为与引入前一致);引擎算不出/吃不了该格式时也为 null。
  */
-export function deepSeekOcrEscalationFor(
+export function ocrEscalationFor(
   entry: Pick<StoredFile, "fileName" | "mime">,
   localText: string,
   pageCount: number | null,
 ): "empty" | "sparse" | null {
-  if (!isDeepSeekOcrConfigured()) return null;
-  if (!isDeepSeekOcrDocument(entry.fileName, entry.mime)) return null;
+  const engine = ocrDocEngineFromSettings();
+  if (engine === "none") return null;
+  if (!isOcrDocEngineConfigured(engine)) return null;
+  if (!ocrEngineAcceptsDocument(engine, entry.fileName, entry.mime)) return null;
   const chars = localText.replace(/\s+/g, "").length;
   if (chars === 0) return "empty";
   if (pageCount && pageCount > 0 && chars < DEEPSEEK_OCR_SPARSE_CHARS_PER_PAGE * pageCount) return "sparse";
   return null;
+}
+
+/** 该引擎吃不吃这个文档格式。EPUB/纯文本不在任何外部引擎的表里,永不升级。 */
+function ocrEngineAcceptsDocument(engine: string, fileName: string, mime: string): boolean {
+  if (engine === "deepseek") return isDeepSeekOcrDocument(fileName, mime);
+  if (engine === "paddle") return isPaddleOcrFile(fileName, mime);
+  if (engine === "mineru") return isMineruDocument(fileName, mime);
+  return false;
 }
 
 // 官方 OCR 升级队列:与本地提取各自占用 MAX_CONCURRENT_EXTRACTIONS 名额。
@@ -128,24 +142,25 @@ function pumpOcr(): void {
 async function runDeepSeekOcrEscalation(entry: StoredFile, reason: "empty" | "sparse", pageCount: number | null): Promise<void> {
   const hadLocalText = readExtractedTextSync(entry).trim().length > 0;
   const started = Date.now();
+  const engineLabel = ocrDocEngineLabel(ocrDocEngineFromSettings());
   try {
-    const result = await recognizeFileWithDeepSeekOcr(entry.path, entry.fileName);
-    if (result.text.trim()) {
+    const result = await recognizeFileWithOcr({ path: entry.path, fileName: entry.fileName, mime: entry.mime });
+    if (result && result.text.trim()) {
       writeExtractedTextSidecar(entry.id, result.text);
       registry.set(entry.id, { status: "done", done: result.pageCount, total: result.pageCount });
       console.log(
-        `[extract] ${entry.fileName} DeepSeek OCR(${reason}) done: ${result.pageCount} 页`
+        `[extract] ${entry.fileName} ${engineLabel}(${reason}) done: ${result.pageCount} 页`
         + (result.truncatedPages.length > 0 ? `，其中 ${result.truncatedPages.length} 页被输出上限截断` : "")
         + `，${Date.now() - started}ms`,
       );
       return;
     }
-    console.log(`[extract] ${entry.fileName} DeepSeek OCR(${reason}) 没有识别出文字`);
+    console.log(`[extract] ${entry.fileName} ${engineLabel}(${reason}) 没有识别出文字`);
     registry.set(entry.id, hadLocalText ? { status: "done" } : { status: "empty" });
   } catch (err) {
-    console.warn(`[extract] ${entry.fileName} DeepSeek OCR(${reason}) failed:`, err);
+    console.warn(`[extract] ${entry.fileName} ${engineLabel}(${reason}) failed:`, err);
     // info 级留痕(错误中心可见、不弹全局 toast):本地结果仍在,用户不会丢内容。
-    reportError("provider", "info", "DeepSeek OCR 文档识别失败，已保留本地解析结果", err, "deepseek_ocr_document_failed", { fileName: entry.fileName });
+    reportError("provider", "info", `${engineLabel} 文档识别失败，已保留本地解析结果`, err, "ocr_engine_document_failed", { fileName: entry.fileName });
     registry.set(entry.id, hadLocalText ? { status: "done" } : { status: "empty" });
   }
 }
@@ -157,7 +172,7 @@ export function ensureExtractedTextAsync(entry: StoredFile): void {
   // 本地解析不了的文档(老 DOC/PPT 这类):开关开着且官方吃这个格式时直接升级到官方 OCR
   // ——它们此前只能落到「内容无法提取」的占位提示,是净收益档;开关关时仍按原样 return。
   if (!isExtractableDocument(entry)) {
-    const reason = deepSeekOcrEscalationFor(entry, "", null);
+    const reason = ocrEscalationFor(entry, "", null);
     if (!reason) return;
     queueDeepSeekOcrEscalation(entry, reason, null);
     return;
@@ -273,10 +288,10 @@ async function runExtractionChild(entry: StoredFile): Promise<void> {
       console.warn(`[extract] ${entry.fileName} failed (${reason}) ${stderrText.slice(0, 1000)}`);
     }
     // 本地解析「读不出来」的那两档(全空 / 像扫描件)才升级给 DeepSeek 官方 OCR。
-    // 判定与开关都在 deepSeekOcrEscalationFor 单点;子进程崩溃/超时的 failed 不升级——
+    // 判定与引擎选择都在 ocrEscalationFor 单点;子进程崩溃/超时的 failed 不升级——
     // 那类文件重试才是正解,拿付费接口去填一个必崩的坑是双重损失。
     if (exitCode === 0 && (result === "ok" || result === "empty")) {
-      const reason = deepSeekOcrEscalationFor(entry, readExtractedTextSync(entry), lastTotalPages);
+      const reason = ocrEscalationFor(entry, readExtractedTextSync(entry), lastTotalPages);
       if (reason) queueDeepSeekOcrEscalation(entry, reason, lastTotalPages);
     }
   } catch (err) {

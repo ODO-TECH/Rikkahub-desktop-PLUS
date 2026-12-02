@@ -224,6 +224,7 @@ export function rewriteAvatarsInSettings(settings: any, mapping: Record<string, 
         delete fixed.mcpToolOverrides;
         // S9(PC 专属):工具发现行开关安卓没有对应字段,导出时剔除;PC→PC 保留。
         delete fixed.enableToolDiscovery;
+        delete fixed.agentModelPreset;
         if (pcOnlyServerIds.size > 0 && Array.isArray(fixed.mcpServers)) {
           fixed.mcpServers = fixed.mcpServers.filter((serverId: any) => !pcOnlyServerIds.has(String(serverId)));
         }
@@ -285,6 +286,7 @@ export function rewriteAvatarsInSettings(settings: any, mapping: Record<string, 
     // subagent 是 PC-only 能力(安卓端无 subagent_dispatch、无对应设置字段),
     // 跨端剥离;pc-backup(PC→PC)保留。
     delete copy.subagent;
+    delete copy.orchestrator;
     // 工作区工具面契约开关是 PC-only(安卓无工作区工具、无行号/revision 契约),
     // 跨端剥离;pc-backup(PC→PC)保留。
     delete copy.workspaceTools;
@@ -321,11 +323,14 @@ export function rewriteAvatarsInSettings(settings: any, mapping: Record<string, 
     // appSecret 与微信的 botToken——明文进跨端备份等于把机器人凭据送进可能上传
     // WebDAV/S3 的压缩包。pc-backup(PC→PC)不剥,换机必须带走绑定与配对名单。
     delete copy.imAccess;
-    // DeepSeek OCR 的 API Key 与 webPasswordHash/imAccess 同类:凭据不进跨端备份(APP 既没有
-    // OCR 工具 API 的概念,也不需要拿到这把 Key)。pc-backup(PC→PC)不剥,换机带走。
-    // 同组的 deepseekOcrEnabled / deepseekOcrPurpose 不剥——非敏感字符串/布尔,APP 靠
-    // ignoreUnknownKeys 无视,保留往返可让「回到手机再回 PC」不丢开关状态。
+    // OCR 引擎凭据与 webPasswordHash/imAccess 同类:不进跨端备份(APP 既没有这些外部
+    // OCR 服务的概念,也不需要拿到这些 Key)。pc-backup(PC→PC)不剥,换机带走。
+    // 同组的 ocrDocEngine / deepseekOcrEnabled / deepseekOcrPurpose / paddleOcrModel /
+    // mineruModelVersion / mineruTimeoutSeconds 不剥——非敏感的引擎选择与选项,APP 靠
+    // ignoreUnknownKeys 无视,保留往返可让「回到手机再回 PC」不丢配置。
     delete copy.deepseekOcrApiKey;
+    delete copy.paddleOcrToken;
+    delete copy.mineruApiKey;
     // Kelivo 同步是 PC 协调端能力：安卓 settings 没有这两个字段，也不应看到
     // “是否导出 Kelivo 备份”这种桌面设置。
     delete copy.exportKelivoBackup;
@@ -493,7 +498,7 @@ export function filterMessagePartsForAndroid(
  *  pinned 是用户钉住关键消息的标记(压缩时逐字注入),安卓无此能力。
  *  run_resume 是生命周期 L2 恢复消息的标记(指向被恢复的旧 run id),安卓无此语义。
  *  scheduled 是生命周期 L3 调度投递消息的标记(指向调度 id),安卓无调度能力。 */
-export const PC_ONLY_ANNOTATION_TYPES: ReadonlySet<string> = new Set(["kernel_wire", "execution_mode", "kernel_run", "model_call_error", "pi-fidelity", "compaction_boundary", "compaction_cut", "steered", "pinned", "agent_loop_halt", "run_resume", "scheduled"]);
+export const PC_ONLY_ANNOTATION_TYPES: ReadonlySet<string> = new Set(["orchestrator_plan", "kernel_wire", "execution_mode", "kernel_run", "model_call_error", "pi-fidelity", "compaction_boundary", "compaction_cut", "steered", "pinned", "agent_loop_halt", "run_resume", "scheduled"]);
 
 /** A-2:导出方向的注解清洗。只保留"带字符串判别符且非 PC-only"的注解——缺判别符的
  *  遗留脏对象与 PC-only 类型都会让安卓多态解码即炸;安卓自有/未来新增类型原样透传。 */

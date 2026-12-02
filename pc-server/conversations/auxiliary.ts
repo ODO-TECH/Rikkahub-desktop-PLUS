@@ -41,12 +41,13 @@ import {
 import { compressing } from "./generation-state";
 import { getConversation, persistConversation, selectedConversationMessages } from "./index";
 import { reportError } from "../observability/app-errors";
-// DeepSeek 官方 OCR(图片通道的可选主引擎):协议与就绪判定单源在 media/ocr.ts。
+// OCR 引擎(图片通道):选择与就绪判定单源在 media/ocr.ts,这里只做编排与回落。
 import {
-  deepSeekOcrMissingKeyMessage,
-  isDeepSeekOcrConfigured,
-  isDeepSeekOcrRequested,
-  recognizeDataUrlImageWithDeepSeekOcr,
+  isOcrDocEngineConfigured,
+  ocrDocEngineFromSettings,
+  ocrDocEngineLabel,
+  ocrDocEngineMissingConfigMessage,
+  recognizeImageWithOcr,
 } from "../media/ocr";
 import { findAssistant, summaryAsText } from "./helpers";
 import type { CompactionBlock, EngineCompactionRecord } from "../inference-engine/engine-compaction";
@@ -334,35 +335,39 @@ export function requireOcrModelId(): string {
 }
 
 /**
- * 图片 OCR 的引擎编排(唯一入口)。三档语义,只有第一档与 DeepSeek 有关:
- *  · 开关开 + Key 已填:先调 DeepSeek 官方 OCR;失败(格式不支持/超时/余额不足/空文本)
- *    **自动回落**到 `ocrModelId` 视觉模型——用户拍板的可用性口径,但回落不静默:
- *    原因进错误中心留痕,回落前的失败也照常记进请求日志。
- *  · 开关开但 Key 没填:直接给人话错误。用户点名要的引擎不能被悄悄换掉。
- *  · 开关关:与引入前逐字一致——只走视觉模型,未配置时抛「报错档」错误。
- * 回落路径本身也不可用(视觉模型没配)时,把 DeepSeek 的失败原因一起说出来,
+ * 图片 OCR 的引擎编排(唯一入口)。三档语义:
+ *  · 引擎 = 视觉模型(默认):与引入前逐字一致——只走 `ocrModelId`,未配置时抛「报错档」错误。
+ *  · 引擎 = 外部服务(DeepSeek / PaddleOCR / PaddleOCR-VL / MinerU):先调该引擎;失败
+ *    (格式不支持/超时/余额不足/空文本)**自动回落**到 `ocrModelId` 视觉模型——用户拍板的
+ *    可用性口径,但回落不静默:原因进错误中心留痕,回落前的失败也照常记进请求日志。
+ *  · 选了外部引擎但凭据没配齐:直接给人话错误。用户点名要的引擎不能被悄悄换掉。
+ * 回落路径本身也不可用(视觉模型没配)时,把真正那次的失败原因一起说出来,
  * 免得用户只看到「未配置 OCR 模型」而不知道真正坏的是哪一环。
  */
 async function fetchAuxiliaryOcrText(imageUrl: string) {
-  if (!isDeepSeekOcrRequested()) return fetchVisionModelOcrText(imageUrl);
-  if (!isDeepSeekOcrConfigured()) throw new Error(deepSeekOcrMissingKeyMessage());
+  const engine = ocrDocEngineFromSettings();
+  // 没配文档解析引擎 = 走视觉模型(这是默认档,与引入外部引擎前的行为逐字一致)。
+  if (engine === "none") return fetchVisionModelOcrText(imageUrl);
+  if (!isOcrDocEngineConfigured(engine)) throw new Error(ocrDocEngineMissingConfigMessage(engine));
+  const engineLabel = ocrDocEngineLabel(engine);
   const parsed = parseDataUrl(dataUrlForMessageUrl(imageUrl));
-  if (!parsed) throw new Error("DeepSeek OCR 无法读取这张图片(拿不到可解析的图片数据)");
+  if (!parsed) throw new Error(`${engineLabel} 无法读取这张图片(拿不到可解析的图片数据)`);
   let primaryError = "";
   try {
-    const result = await recognizeDataUrlImageWithDeepSeekOcr(parsed.mime, parsed.data, imageUrl);
+    const result = await recognizeImageWithOcr({ mime: parsed.mime, base64Data: parsed.data, label: imageUrl });
     const text = result.text.trim();
-    if (!text) throw new Error("DeepSeek OCR 没有识别出任何文字");
+    if (!text) throw new Error(`${engineLabel} 没有识别出任何文字`);
     return text;
   } catch (error) {
     primaryError = error instanceof Error ? error.message : String(error);
-    reportError("provider", "info", "DeepSeek OCR 失败，已回落视觉模型 OCR", error, "deepseek_ocr_fallback");
+    reportError("provider", "info", `${engineLabel} 失败，已回落视觉模型 OCR`, error, "ocr_engine_fallback");
   }
   if (!modelExists(state.settings.ocrModelId)) {
     throw new Error(`${primaryError}（且未配置可回落的 OCR 模型:请到「设置 → 模型 → 场景模型」为 OCR 指定一个支持视觉的模型)`);
   }
   return fetchVisionModelOcrText(imageUrl);
 }
+
 
 async function fetchVisionModelOcrText(imageUrl: string) {
   const ocrModelId = requireOcrModelId();

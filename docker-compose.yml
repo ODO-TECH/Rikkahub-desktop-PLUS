@@ -46,7 +46,7 @@ services:
       # args:
       #   HTTPS_PROXY: "http://192.168.1.2:7890"
       #   HTTP_PROXY: "http://192.168.1.2:7890"
-    image: rikkahub-desktop-plus:0.2.2
+    image: rikkahub-desktop-plus:0.2.3
     container_name: rikkahub-plus
     restart: unless-stopped
 
@@ -94,6 +94,11 @@ services:
     # 若容器因此起不来（日志里出现只读文件系统错误），把这行改成 read_only: false 再试，
     # 其余加固项不受影响。
     read_only: true
+    # 沙盒资源上限：宽松默认值。0 表示 CPU/内存不限；任务数上限只拦截失控的 fork，
+    # 不限制正常构建。
+    pids_limit: ${RIKKAHUB_SANDBOX_PIDS:-8192}
+    mem_limit: ${RIKKAHUB_SANDBOX_MEMORY:-0}
+    cpus: ${RIKKAHUB_SANDBOX_CPUS:-0}
     tmpfs:
       - /tmp:rw,nosuid,size=256m
 

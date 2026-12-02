@@ -3,7 +3,7 @@
 // 机制(本机全链实测,见 tools/sandbox-spike/spawn-low-full.ts):复制自己的主令牌 →
 // 把副本降到 Low 完整性(S-1-16-4096) → CreateProcessAsUserW 用它拉起子进程。
 // 子进程继承 Low,内核 no-write-up 规则随即生效:写不了任何 Medium 及以上的对象,
-// 读写标签为 Low 的目录照常——"区内读写、区外只读"由此成为内核保证。
+// 读写标签为 Low 的目录照常。其他已经 Low 可写的对象仍可能可写，MIC 不是路径白名单。
 //
 // 关键事实(曾据此做过错误结论,此处留档防回退):
 //   - 降自己令牌的完整性**不需要** SeRelabelPrivilege,只要求令牌句柄带
@@ -18,6 +18,8 @@
 
 import { dlopen } from "bun:ffi";
 import { join } from "node:path";
+import { assignSandboxResourceJob, createSandboxLifetimeJob, newSandboxJobName } from "./windows-job";
+import { sandboxResourcePolicy } from "./resource-policy";
 
 // ---- 访问掩码/常量(不导出,防误用) ----
 const TOKEN_ASSIGN_PRIMARY = 0x0001;
@@ -31,6 +33,7 @@ const TOKEN_INTEGRITY_LEVEL = 25;
 const LOW_INTEGRITY_SID = "S-1-16-4096";
 const CREATE_UNICODE_ENVIRONMENT = 0x00000400;
 const CREATE_NO_WINDOW = 0x08000000;
+const CREATE_SUSPENDED = 0x00000004;
 // x64:STARTUPINFOW 104 字节(cb 为首 DWORD);PROCESS_INFORMATION 24 字节。
 const STARTUPINFOW_SIZE = 104;
 const PROCESS_INFORMATION_SIZE = 24;
@@ -44,14 +47,24 @@ export interface LowIntegritySpawnOptions {
   cwd: string;
   /** 子进程环境(调用方用 buildLowSandboxEnvironment 造好) */
   env: Record<string, string>;
+  /** Keep native process/lifetime Job handles in the visible launcher. */
+  supervise?: boolean;
+}
+
+export interface WindowsSandboxChild {
+  pid: number;
+  /** null while running; native handle avoids kill(pid,0) permission ambiguity. */
+  exitCode(): number | null;
+  dispose(): void;
 }
 
 export interface LowIntegritySpawnResult {
   ok: boolean;
-  /** 成功时的子进程 pid(用于日志,不做存活跟踪) */
+  /** 成功时的子进程 pid；supervise 时还保留原生进程句柄。 */
   pid: number;
   /** 失败原因(英文短语,进日志) */
   error: string;
+  child?: WindowsSandboxChild;
 }
 
 // ---- 纯函数部分(单测覆盖) ----
@@ -147,7 +160,7 @@ export function encodeUtf16EnvironmentBlock(env: Record<string, string>): Uint16
 // ---- FFI 部分(仅 Windows;行为由验收测试覆盖,单测不触达) ----
 
 /** 用 Low 完整性令牌拉起子进程。仅 win32 可用(非 win32 直接失败,不抛异常)。
- *  失败仅返回原因:调用方(S2b 编排)决定是回退 Medium 继续跑,而不是把启动炸掉。 */
+ *  失败仅返回原因；受限档调用方拒绝在未受限的 Medium 进程里继续执行。 */
 export function spawnProcessAtLowIntegrity(options: LowIntegritySpawnOptions): LowIntegritySpawnResult {
   if (process.platform !== "win32") {
     return { ok: false, pid: 0, error: "low-integrity spawn is Windows-only" };
@@ -190,6 +203,7 @@ export function spawnProcessAtLowIntegrity(options: LowIntegritySpawnOptions): L
       const startup = new Uint8Array(STARTUPINFOW_SIZE);
       new DataView(startup.buffer).setUint32(0, STARTUPINFOW_SIZE, true);
       const procInfo = new Uint8Array(PROCESS_INFORMATION_SIZE);
+      const jobName = newSandboxJobName();
       const spawned = ffi.kernel32.symbols.CreateProcessAsUserW(
         lowToken,
         appName,
@@ -197,8 +211,8 @@ export function spawnProcessAtLowIntegrity(options: LowIntegritySpawnOptions): L
         null,
         null,
         false,
-        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-        encodeUtf16EnvironmentBlock(options.env),
+        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+        encodeUtf16EnvironmentBlock({ ...options.env, RIKKAHUB_SANDBOX_JOB_NAME: jobName }),
         utf16z(options.cwd),
         startup,
         procInfo,
@@ -209,9 +223,47 @@ export function spawnProcessAtLowIntegrity(options: LowIntegritySpawnOptions): L
       const pid = new DataView(procInfo.buffer).getUint32(16, true);
       const hProcess = new DataView(procInfo.buffer).getBigUint64(0, true);
       const hThread = new DataView(procInfo.buffer).getBigUint64(8, true);
-      ffi.kernel32.symbols.CloseHandle(hProcess);
-      ffi.kernel32.symbols.CloseHandle(hThread);
-      return { ok: true, pid, error: "" };
+      let closeLifetimeJob: (() => void) | undefined;
+      let keepProcessHandle = false;
+      try {
+        if (options.supervise) closeLifetimeJob = createSandboxLifetimeJob(hProcess);
+        assignSandboxResourceJob(hProcess, sandboxResourcePolicy(options.env), jobName);
+        if (ffi.kernel32.symbols.ResumeThread(hThread) === 0xffffffff) {
+          throw new Error("ResumeThread failed");
+        }
+        if (options.supervise) {
+          keepProcessHandle = true;
+          let disposed = false;
+          return { ok: true, pid, error: "", child: {
+            pid,
+            exitCode() {
+              if (disposed) throw new Error("Sandbox process handle is closed");
+              const wait = ffi.kernel32.symbols.WaitForSingleObject(hProcess, 0);
+              if (wait === 0x102) return null;
+              if (wait !== 0) throw new Error("WaitForSingleObject(sandbox) failed");
+              const code = new Uint32Array(1);
+              if (!ffi.kernel32.symbols.GetExitCodeProcess(hProcess, code)) throw new Error("GetExitCodeProcess(sandbox) failed");
+              return code[0];
+            },
+            dispose() {
+              if (disposed) return;
+              disposed = true;
+              closeLifetimeJob?.();
+              ffi.kernel32.symbols.CloseHandle(hProcess);
+            },
+          } };
+        }
+        return { ok: true, pid, error: "" };
+      } catch (error) {
+        ffi.kernel32.symbols.TerminateProcess(hProcess, 1);
+        return { ok: false, pid: 0, error: `resource Job: ${error instanceof Error ? error.message : String(error)}` };
+      } finally {
+        if (!keepProcessHandle) {
+          closeLifetimeJob?.();
+          ffi.kernel32.symbols.CloseHandle(hProcess);
+        }
+        ffi.kernel32.symbols.CloseHandle(hThread);
+      }
     } finally {
       ffi.kernel32.symbols.CloseHandle(BigInt(lowToken));
     }
@@ -226,6 +278,10 @@ function loadLowIntegrityFfi() {
   const kernel32 = dlopen("kernel32.dll", {
     GetCurrentProcess: { args: [], returns: "ptr" },
     CloseHandle: { args: ["ptr"], returns: "bool" },
+    ResumeThread: { args: ["ptr"], returns: "u32" },
+    TerminateProcess: { args: ["ptr", "u32"], returns: "bool" },
+    WaitForSingleObject: { args: ["ptr", "u32"], returns: "u32" },
+    GetExitCodeProcess: { args: ["ptr", "ptr"], returns: "bool" },
     CreateProcessAsUserW: {
       args: ["ptr", "ptr", "ptr", "ptr", "ptr", "bool", "u32", "ptr", "ptr", "ptr", "ptr"],
       returns: "bool",

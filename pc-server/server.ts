@@ -5,7 +5,7 @@ import { setActualServingHostnames, setActualServingPort } from "./foundation/ne
 import { bindFirstUsable, CONTAINER_PORT, DESKTOP_DEFAULT_PORT, defaultPreferredPort, isLoopbackHostname, planBindAttempts, resolveListenHostnames, stopListeners, uiOrigin } from "./foundation/port-binding";
 import { planOriginRelay } from "./foundation/origin-relay";
 import { createOriginRelayApi, readUiOriginRecord } from "./api/origin-relay";
-import { flushSaveState, peekPreferredPort, peekSandboxRestricted, saveState } from "./persistence/json-store";
+import { flushSaveState, peekPreferredPort, peekSandboxRestricted, saveState, state } from "./persistence/json-store";
 import { asrRealtimeSessions, sendAsrAudio, startAsrRealtimeSession, stopAsrRealtimeSession } from "./media/asr";
 import { disposeTerminalSession, handleTerminalFrame } from "./ssh/terminal-session";
 import { error, json } from "./api/request";
@@ -32,12 +32,17 @@ import { installProcessSafetyNet, reportError } from "./observability/app-errors
 import { bootCleanExit, bootMilestone, bootNote, bootTraceStartup, readPreviousCrashLog } from "./observability/boot-trace";
 import { killTrackedDetachedChildren } from "./workspace/tools/shell";
 import { maybeRelaunchForRestrictedSandbox } from "./workspace/restricted-launch";
+import { waitForShellLifecycleJob } from "./workspace/windows-job";
+import { publishWindowsSandboxStartup, superviseWindowsSandbox, WINDOWS_SANDBOX_RESTART_EXIT } from "./workspace/windows-supervisor";
 import { closeAllStdioClients } from "./tools/mcp-stdio";
 import { closeAllSshConnections } from "./ssh/client";
 import { stopAllImAdapters } from "./im/registry";
 import { maybeRunExtractionWorker } from "./files/extraction";
 import { primeFirstSpawn } from "./foundation/spawn-warm";
 import { createGracefulShutdown } from "./shutdown";
+import { openPosixBrowser, openWindowsBrowser, startupBrowserOwner } from "./foundation/browser-launch";
+import { LINUX_SANDBOX_RESTART_EXIT, publishLinuxSandboxStartup, superviseLinuxSandbox } from "./workspace/linux-supervisor";
+import { warnMissingLinuxTools } from "./foundation/linux-tools";
 import { configureDebugServer, prepareDebugLogging, stopDebugServer } from "./debug/server";
 
 const processStartedAt = Date.now();
@@ -61,6 +66,22 @@ process.env.TMPDIR = stagingTempDir;
 process.env.TEMP = stagingTempDir;
 process.env.TMP = stagingTempDir;
 
+// Restrict the backend before boot logging, warmup workers, the data lock or HTTP.
+// Linux exec occurs through the native single-threaded launcher, before the new
+// Bun runtime starts; the preparer only forwards lifecycle signals and exit code.
+try { await waitForShellLifecycleJob(); }
+catch (error) { abortStartup(125, `后端生命周期沙盒启动失败:${error instanceof Error ? error.message : String(error)}`); }
+// Hand the first Windows process creation to the warmup worker before the
+// preparer creates Low. Await only its start notification, not its slow exit.
+await primeFirstSpawn();
+const restrictedLaunch = maybeRelaunchForRestrictedSandbox();
+if (restrictedLaunch.action === "windows_supervised") {
+  process.exit(await superviseWindowsSandbox(restrictedLaunch.child, restrictedLaunch.options));
+}
+if (restrictedLaunch.action === "linux_supervised") {
+  process.exit(await superviseLinuxSandbox(restrictedLaunch.launch));
+}
+
 // R1 取证:启动/崩溃黑匣子。尽早开——worker 分支已拐走,此处是正常实例的真正起点。
 // 内部先把上次可能残留的崩溃 pending 转存成 server.log,再为本次会话开 pending 标记;
 // 任何 IO 失败都静默降级(取证绝不阻塞启动)。干净退出时由 bootCleanExit 删净,正常用下来
@@ -68,29 +89,14 @@ process.env.TMP = stagingTempDir;
 bootTraceStartup();
 bootMilestone("进程拉起");
 
-// 启动垫刀:Bun/Windows 首次 Bun.spawn 同步阻塞约 3.1s,交给后台线程吃掉,免得压在
-// bootstrap 关键路径上(实测与对策见 foundation/spawn-warm.ts)。必须在提取 worker 分支
-// 之后——子进程只跑一次提取就退,没必要替它垫。
-primeFirstSpawn();
-
-// S2b 受限沙盒启动编排(仅 Windows、仅首次 Medium 启动):开 = 标注工作区目录为 Low
-// 可写 → 用低完整性令牌把后端(自己)再拉起一遍 → 本准备进程干净退出;关 = 还原上次
-// 残留标签。必须在 dataDir 单实例锁之前——准备进程不抢锁,Low 子进程拿锁无竞态;
-// 子进程带 RIKKAHUB_SANDBOX_LAUNCHED=1,走到这里直接跳过,不会自重启循环。
-const restrictedLaunch = maybeRelaunchForRestrictedSandbox();
-if (restrictedLaunch.action === "relaunched") {
-  console.log(`[startup] 受限沙盒:低完整性后端已拉起(pid ${restrictedLaunch.pid}),准备进程退出。`);
-  bootNote("sandboxRelaunch", `低完整性后端 pid ${restrictedLaunch.pid}`);
-  bootCleanExit();
-  process.exit(0);
-}
+// Supervised launches already branched before boot tracing and the instance lock.
+// A normal Medium launch restores labels only after the sandbox was disabled.
 if (restrictedLaunch.action === "restored") {
   console.log(`[startup] 受限沙盒已关闭:还原了 ${restrictedLaunch.outcome.labeled.length} 个目录的完整性标签。`);
 }
 if (restrictedLaunch.action === "relaunch_failed") {
-  // 如实降级:受限档没启成,以不受限模式继续,绝不谎报(实际档位以 /api/app/sandbox 为准)。
-  console.warn(`[startup] 受限沙盒启动失败,以不受限模式继续:${restrictedLaunch.reason}`);
   bootNote("sandboxRelaunchFailed", restrictedLaunch.reason);
+  abortStartup(125, `受限沙盒启动失败:${restrictedLaunch.reason}`);
 }
 
 // R1-4:壳(lib.rs)在 stdout 解析的单行诊断标记。release 壳下 stderr 不可见,启动失败
@@ -132,19 +138,6 @@ const args = new Set(Bun.argv.slice(1));
 const portIndex = Bun.argv.findIndex((arg) => arg === "--port");
 const portEqualsArg = Bun.argv.find((arg) => arg.startsWith("--port="));
 const portValue = portEqualsArg?.split("=")[1] ?? (portIndex >= 0 ? Bun.argv[portIndex + 1] : undefined);
-
-if (process.platform === "linux") {
-  const missing: string[] = [];
-  const has = (cmd: string) => Bun.which(cmd) !== null;
-  if (!has("unzip")) missing.push("unzip  (backup restore from ZIP)");
-  if (!has("zip")) missing.push("zip  (backup export)");
-  if (!has("wl-copy") && !has("xclip")) missing.push("wl-clipboard or xclip  (clipboard tool)");
-  if (!has("espeak-ng")) missing.push("espeak-ng  (system TTS)");
-  if (missing.length > 0) {
-    console.warn("[startup] Missing optional Linux tools — some features will not work:");
-    for (const dep of missing) console.warn(`  - ${dep}`);
-  }
-}
 
 // [LEGACY-MIGRATION: pre-v4-ui-origin] hadStateBeforeBoot/peekedPreferredPort 是「旧版界面
 // 落脚点推断」的输入(见 foundation/origin-relay.ts inferPreV4UiOrigin),与端口窥探同一
@@ -190,7 +183,9 @@ const bindHostname = resolveBindHostname();
 // 界面消费者:Tauri 壳 spawn sidecar 时带 --ui-shell,或便携模式会自动开浏览器。二者都
 // 没有(如 Linux 上 --no-open 的无头服务、--dev)时绝不启用 origin 接力——旧端口可能正被
 // nginx 指着,为无头实例挂临时监听只会添乱。
-const willOpenBrowser = !args.has("--dev") && !args.has("--no-open");
+const browserOwner = startupBrowserOwner(args, process.platform,
+  process.env.RIKKAHUB_SANDBOX_SUPERVISED === "1" || process.env.RIKKAHUB_LINUX_SANDBOX_SUPERVISED === "1", RUNNING_IN_CONTAINER);
+const willOpenBrowser = browserOwner !== "none";
 const uiConsumer = args.has("--ui-shell") || willOpenBrowser;
 
 // Origin 白名单：拦截恶意网页对本机服务的跨站请求（浏览器会自动带上 Origin，
@@ -455,6 +450,8 @@ bootMilestone("端口已绑定", `port=${port} hosts=${servedHostnames.join(",")
 console.log(`RIKKAHUB_UI_ORIGIN:${currentOrigin}`);
 console.log(`RIKKAHUB_UI_ENTRY:${relaySession ? relaySession.entryUrl : `${currentOrigin}/`}`);
 console.log(`RIKKAHUB_PORT:${port}`);
+publishWindowsSandboxStartup(currentOrigin, relaySession ? relaySession.entryUrl : `${currentOrigin}/`);
+publishLinuxSandboxStartup(currentOrigin, relaySession ? relaySession.entryUrl : `${currentOrigin}/`);
 
 console.log(`RikkaHub PC server running at ${uiOrigin(port)} (listening on ${servedHostnames.join(", ")})`);
 console.log(`Data directory: ${dataDir}`);
@@ -487,6 +484,9 @@ void (async () => {
   }
   markStartupReady();
   bootMilestone("bootstrap 完成");
+  // Missing clipboard/export/TTS tools are advisory. Their PATH scan must not
+  // postpone binding a port, publishing the UI URL or serving the first request.
+  void warnMissingLinuxTools();
   // R1 取证:上次未干净退出会留下 server.log。启动成功后按判读等级分流(日志问题 2):
   //   abnormal(启动期夭折/运行期记录到异常)→ 错误中心浮 warn,用户应该知道;
   //   external(里程碑全完成、无异常记录 → 外力终止:直接关机/强退/任务管理器)→ 静默留档,
@@ -565,7 +565,7 @@ async function flushAllStateBeforeExit(): Promise<void> {
   bootCleanExit();
 }
 
-/** 自重启的最后一跳：此时端口已释放（stopIngress 是编排第一步）、数据目录锁已释放
+/** 非沙盒管理进程部署的自重启：此时端口已释放（stopIngress 是编排第一步）、数据目录锁已释放
  *  （flushAll 末尾），替代进程用同一命令行/同一 cwd/同一数据目录直接重启，端口不变。
  *  detached + 忽略 stdio 让它活过本进程退出（Windows 上不受父进程句柄影响）。
  *  RIKKAHUB_SANDBOX_LAUNCHED 随 env 继承、不清理：低完整性后端拉起的替代进程仍是
@@ -617,7 +617,17 @@ const gracefulShutdown = createGracefulShutdown({
   killTrackedChildren: killTrackedOnShutdown,
   flushAll: flushAllStateBeforeExit,
   exit(code) {
-    if (restartRequested) spawnReplacementProcess();
+    if (restartRequested) {
+      if (process.platform === "win32" && process.env.RIKKAHUB_SANDBOX_SUPERVISED === "1") {
+        // The visible Medium launcher starts another Low child after this one
+        // exits, keeping console ownership and kill-on-close semantics intact.
+        process.exit(WINDOWS_SANDBOX_RESTART_EXIT);
+      }
+      if (process.platform === "linux" && process.env.RIKKAHUB_LINUX_SANDBOX_SUPERVISED === "1") {
+        process.exit(LINUX_SANDBOX_RESTART_EXIT);
+      }
+      spawnReplacementProcess();
+    }
     process.exit(code);
   },
 });
@@ -631,7 +641,7 @@ interface RestartAttempt {
   pid?: number;
 }
 
-/** 自重启的唯一实现:容器/壳管后端/低完整性/停机途中四道闸,拒绝原因原样交给调用方。
+/** 自重启的唯一实现:容器/壳管后端/受限模式扩权/停机途中分别拒绝,原因原样交给调用方。
  *  /api/app/restart 与调试口 POST /debug/restart 都走这里,任何一处改闸门两边同时生效。 */
 async function attemptAppRestart(): Promise<RestartAttempt> {
   if (RUNNING_IN_CONTAINER) {
@@ -644,12 +654,22 @@ async function attemptAppRestart(): Promise<RestartAttempt> {
   }
   // 低完整性进程无法把自己提回 Medium：关沙盒要做的标签还原只能由下一次 Medium
   // 启动完成，自重启只会得到一个同样受限的替代进程，开关看起来毫无反应。
-  if (process.env.RIKKAHUB_SANDBOX_LAUNCHED === "1" && !peekSandboxRestricted()) {
+  // Runtime changes are authoritative in memory; the asynchronous disk save
+  // may still contain the previous toggle immediately after a settings request.
+  const sandboxEnabled = state?.settings ? state.settings.sandboxRestricted === true : peekSandboxRestricted();
+  if (process.env.RIKKAHUB_SANDBOX_LAUNCHED === "1" && !sandboxEnabled) {
     return {
       ok: false,
       status: 409,
       code: "restart_requires_medium_process",
       message: "受限沙盒正在生效。关闭它需要先完全退出当前后端进程，再以普通权限重新启动应用（低完整性进程无法自行解除限制）",
+    };
+  }
+  if (process.platform === "linux" && process.env.RIKKAHUB_LINUX_SANDBOX_SUPERVISED === "1" &&
+      process.env.RIKKAHUB_LINUX_SANDBOX_DEPLOYMENT !== "1" && !sandboxEnabled) {
+    return {
+      ok: false, status: 409, code: "restart_requires_unrestricted_launcher",
+      message: "关闭 Linux 沙盒需要先完全退出当前启动进程，再正常重新启动应用",
     };
   }
   // 已经在停机途中（信号/另一请求）：重启标记来不及参与本次退出，如实拒绝，
@@ -683,15 +703,17 @@ process.on("SIGTERM", shutdown);
 // Unix 终端断开。dev 形态下"直接关终端"是高频操作,不挂就走硬杀留假崩溃档(日志问题 2)。
 process.on("SIGHUP", shutdown);
 
-if (willOpenBrowser) {
-  const opener = process.platform === "win32" ? "cmd" : "sh";
+if (browserOwner === "backend") {
   // 接力生效时先开旧 origin 的接力页(视觉即启动屏,读出旧界面状态后自动跳新 origin);
   // 无接力直开最终地址。
   const target = relaySession ? relaySession.entryUrl : uiOrigin(port);
-  const command = process.platform === "win32"
-    ? ["/c", "start", target]
-    : ["-c", `open ${target} || xdg-open ${target}`];
-  // 用户浏览器是独立桌面应用，不能随服务关停而终止，豁免登记。
-  Bun.spawn([opener, ...command], { stdout: "ignore", stderr: "ignore" });
+  try {
+    if (process.platform === "win32") openWindowsBrowser(target);
+    else void openPosixBrowser(target).catch(error => {
+      console.warn(`[startup] 自动打开浏览器失败，请手动访问 ${target}：${String(error)}`);
+    });
+  } catch (error) {
+    console.warn(`[startup] 自动打开浏览器失败，请手动访问 ${target}：${String(error)}`);
+  }
 }
 

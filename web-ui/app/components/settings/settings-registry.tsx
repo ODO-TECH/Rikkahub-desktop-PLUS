@@ -12,6 +12,7 @@ import { AssistantsSection } from "~/components/settings/assistants";
 import { BackupSection } from "~/components/settings/data/backup";
 import { WebServiceSection } from "~/components/settings/data/web-service";
 import { DefaultModelsSection } from "~/components/settings/default-models";
+import { SceneSettingsSection } from "~/components/settings/scene-settings";
 import { McpSection } from "~/components/settings/extensions/mcp";
 import { MediaProvidersSection } from "~/components/settings/media/providers";
 import { MediaStorageSection } from "~/components/settings/media/storage";
@@ -97,6 +98,7 @@ export const SETTINGS_PAGES: Record<SettingsPageKey, React.ComponentType<Setting
   assistants: AssistantsSection,
   "models/providers": ProvidersSection,
   "models/scenes": DefaultModelsSection,
+  "models/scene-settings": SceneSettingsSection,
   "media/providers": MediaProvidersSection,
   "media/storage": MediaStorageSection,
   network: SearchSection,

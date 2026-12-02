@@ -94,7 +94,7 @@ export type EngineStatus =
       busy: true;
       /** awaiting_approval(域4-1):审批挂起期间持续——用户离开页面/失焦时靠它外显
        *  等待,与 compacting/retrying 同一瞬态通道(不落库、SSE 重连即快照恢复)。 */
-      phase: "compacting" | "retrying" | "awaiting_approval";
+      phase: "compacting" | "retrying" | "awaiting_approval" | "planning";
       /** compacting:manual/threshold/overflow;retrying 无。 */
       reason?: string;
       /** retrying:第几次/共几次。 */

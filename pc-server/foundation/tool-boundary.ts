@@ -17,7 +17,7 @@ export type ToolBoundaryTargetScope = "inside" | "outside" | "unknown";
 export type ToolBoundaryWriteScope = "strict" | "wide";
 export type ToolBoundarySandboxTier = "off" | "restricted" | "full";
 export type ToolBoundarySandboxMeasurement = "enforced" | "not_enforced" | "unknown";
-export type ToolBoundarySandboxMechanism = "windows_integrity" | "container_mounts" | "none";
+export type ToolBoundarySandboxMechanism = "windows_integrity" | "linux_landlock" | "container_mounts" | "none";
 
 /** run 内可复用、不可变的稳定快照。root/cwd 是复盘依据,不复制完整命令与工具输出。 */
 export interface ToolBoundarySnapshot {
@@ -132,7 +132,7 @@ function sandboxMeasurementField(value: unknown): ToolBoundarySandboxMeasurement
 }
 
 function sandboxMechanismField(value: unknown): ToolBoundarySandboxMechanism | null {
-  return value === "windows_integrity" || value === "container_mounts" || value === "none" ? value : null;
+  return value === "windows_integrity" || value === "linux_landlock" || value === "container_mounts" || value === "none" ? value : null;
 }
 
 /** 从 boundary 事件 payload(扁平:boundaryId + 快照字段)解析快照;形状不符返回 null,

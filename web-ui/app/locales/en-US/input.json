@@ -73,6 +73,8 @@
     }
   },
   "model_list": {
+    "orchestrator": "\u767e\u4e07\u9b3c\u591c\u884c",
+    "orchestrator_configure": "Configure in Settings",
     "ability_tool": "Tools",
     "ability_reasoning": "Reasoning",
     "select_model": "Select model",
@@ -194,14 +196,16 @@
     "sandbox_enforced": "System boundary: enforced",
     "sandbox_not_enforced": "System boundary: off",
     "sandbox_mismatch": "System boundary: declared restricted, not enforced",
-    "sandbox_enforced_detail": "Writes outside the workspace are rejected by the operating system; the preset only decides whether to ask first.",
+    "sandbox_enforced_detail": "System policy restricts file writes; the permission preset still controls application approvals.",
     "sandbox_mismatch_detail": "The deployment declares the restricted tier, but writes outside the workspace still succeed: only in-app approvals and the dangerous-command list apply.",
     "sandbox_off_detail": "No system boundary: out-of-workspace writes rely only on in-app approvals and the dangerous-command list.",
-    "sandbox_enable_hint": "Enable the restricted sandbox in Settings › Network › Web service; the OS kernel then enforces read-only outside workspaces.",
+    "sandbox_enable_hint": "Enable the restricted sandbox in Settings › General › Application, then restart.",
     "sandbox_rw_mounts": "rw mounts (still subject to directory permissions): {{areas}}",
     "sandbox_mechanism_windows": "Windows low-integrity kernel",
-    "sandbox_mechanism_container": "Container mounts",
-    "sandbox_mechanism_none": "none"
+    "sandbox_mechanism_container": "Container read-only mounts",
+    "sandbox_mechanism_none": "none",
+    "sandbox_mechanism_linux": "Linux file write restrictions",
+    "sandbox_linux_detail": "The kernel rejects content writes outside granted directories. Some file metadata operations, reads and networking remain available."
   },
   "integrations": {
     "title": "MCP & Extensions",

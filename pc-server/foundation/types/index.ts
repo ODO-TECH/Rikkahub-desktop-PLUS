@@ -151,6 +151,8 @@ export interface ProxyConfig {
 export interface Assistant {
   id: string;
   chatModelId: string | null;
+  /** PC-only Agent preset. chatModelId remains the ordinary model and Chat fallback. */
+  agentModelPreset?: import("./settings/orchestrator-config").AgentModelPreset;
   name: string;
   avatar: Record<string, JsonValue>;
   useAssistantAvatar: boolean;

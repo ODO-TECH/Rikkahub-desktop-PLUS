@@ -22,6 +22,7 @@ if (!newVersion || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(newVersion)) {
 }
 
 const root = join(import.meta.dir, "..", "..");
+const isReimu = (JSON.parse(readFileSync(join(root, "alpha-manifest.json"), "utf8")) as { codename?: string }).codename === "reimu";
 
 const targets: Array<{ file: string; pattern: RegExp; replacement: string }> = [
   {
@@ -63,13 +64,13 @@ const targets: Array<{ file: string; pattern: RegExp; replacement: string }> = [
   },
   {
     file: join(root, "alpha-manifest.json"),
-    pattern: /"note": "Independent source tree for RikkaHub Desktop PLUS [^"]+/,
-    replacement: `"note": "Independent source tree for RikkaHub Desktop PLUS ${newVersion}`,
+    pattern: isReimu ? /"note": "Independent Reimu sandbox development based on [^"]+/ : /"note": "Independent source tree for RikkaHub Desktop PLUS [^"]+/,
+    replacement: isReimu ? `"note": "Independent Reimu sandbox development based on ${newVersion}` : `"note": "Independent source tree for RikkaHub Desktop PLUS ${newVersion}`,
   },
   {
     file: join(root, "alpha-manifest.json"),
-    pattern: /"releaseDirectory": "\.\.\/release-[^"]+"/,
-    replacement: `"releaseDirectory": "../release-${newVersion}"`,
+    pattern: isReimu ? /"releaseDirectory": "\.\.\/reimu-artifacts"/ : /"releaseDirectory": "\.\.\/release-[^"]+"/,
+    replacement: isReimu ? '"releaseDirectory": "../reimu-artifacts"' : `"releaseDirectory": "../release-${newVersion}"`,
   },
   {
     file: join(root, "README.md"),
@@ -78,13 +79,13 @@ const targets: Array<{ file: string; pattern: RegExp; replacement: string }> = [
   },
   {
     file: join(root, "README.md"),
-    pattern: /^本目录版本为 [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?。/m,
-    replacement: `本目录版本为 ${newVersion}。`,
+    pattern: /^当前版本 \*\*[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\*\*/m,
+    replacement: `当前版本 **${newVersion}**`,
   },
   {
     file: join(root, "README.md"),
-    pattern: /^> \*\*[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)? (?:独立测试版|版本)\*\*/m,
-    replacement: `> **${newVersion} 版本**`,
+    pattern: /^Current release: [0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?,/m,
+    replacement: `Current release: ${newVersion},`,
   },
   {
     file: join(root, "ALPHA.md"),
@@ -110,13 +111,13 @@ const dockerTagFiles = ["docker-compose.yml", "docs/DOCKER.md", "README.md"];
 for (const rel of dockerTagFiles) {
   const file = join(root, rel);
   const content = readFileSync(file, "utf8");
-  const imageTagPattern = /rikkahub-desktop-plus:[0-9][0-9A-Za-z.+-]*/g;
+  const imageTagPattern = /(rikkahub-(?:desktop-plus|reimu)):[0-9][0-9A-Za-z.+-]*/g;
   if (!imageTagPattern.test(content)) {
     console.error(`未找到镜像 tag: ${rel}`);
     process.exit(1);
   }
   imageTagPattern.lastIndex = 0;
-  const next = content.replace(imageTagPattern, `rikkahub-desktop-plus:${newVersion}`);
+  const next = content.replace(imageTagPattern, `$1:${newVersion}`);
   writeFileSync(file, next);
   console.log(`已更新: ${file}`);
 }

@@ -139,7 +139,9 @@ function SandboxStateLine({ status }: { status: SandboxStatusDto | null }) {
       ? t("workspace_permission.sandbox_mechanism_windows")
       : status.mechanism === "container_mounts"
         ? t("workspace_permission.sandbox_mechanism_container")
-        : t("workspace_permission.sandbox_mechanism_none");
+        : status.mechanism === "linux_landlock"
+          ? t("workspace_permission.sandbox_mechanism_linux")
+          : t("workspace_permission.sandbox_mechanism_none");
   if (status.boundaryActive) {
     return (
       <div className="px-2 py-2 text-xs">
@@ -147,7 +149,11 @@ function SandboxStateLine({ status }: { status: SandboxStatusDto | null }) {
           {t("workspace_permission.sandbox_enforced")} · {mechanism}
         </div>
         <div className="mt-0.5 text-muted-foreground">
-          {t("workspace_permission.sandbox_enforced_detail")}
+          {t(
+            status.mechanism === "linux_landlock"
+              ? "workspace_permission.sandbox_linux_detail"
+              : "workspace_permission.sandbox_enforced_detail",
+          )}
           {status.rwMounts.length > 0
             ? ` ${t("workspace_permission.sandbox_rw_mounts", { areas: status.rwMounts.join("、") })}`
             : ""}
@@ -157,7 +163,7 @@ function SandboxStateLine({ status }: { status: SandboxStatusDto | null }) {
   }
   const mismatch = status.tier === "restricted";
   // Windows 部署没开受限档时,给出"去哪开"的指引;容器/其他机制没有应用内开关,不指路。
-  const canEnable = status.mechanism === "windows_integrity";
+  const canEnable = status.configurable ?? status.mechanism === "windows_integrity";
   return (
     <div className="px-2 py-2 text-xs">
       <div

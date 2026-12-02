@@ -681,7 +681,9 @@ export function SearchSection({
               }
             />
             <section>
-              <div className="grid gap-4 @xl:grid-cols-2">
+              {/* min-w-0:grid 列默认 minmax(auto,1fr),子项里的长串(API Key / URL)会把
+                  min-content 顶大、把整块推出详情栏。显式放开下限,让长内容在自身容器内滚动。 */}
+              <div className="grid min-w-0 gap-4 @xl:grid-cols-2 [&>*]:min-w-0">
                 <SettingsField
                   label={t("settings:search.type")}
                   htmlFor={`${fieldId}-type`}
@@ -825,7 +827,12 @@ export function SearchSection({
                         id={`${fieldId}-search-script`}
                         value={textValue(draft.searchScript)}
                         onChange={(event) => patchDraft({ searchScript: event.target.value })}
-                        className="min-h-56 font-mono text-xs"
+                        // 基础 Textarea 的 field-sizing-content 让内在宽度跟着内容走,脚本里那串
+                        // 无空格的 API Key 会把 grid 列撑到 min-content 之外,整块溢出详情栏、
+                        // 右侧边框被裁掉。这里强制回固定尺寸,长行在自己框里横向滚动。
+                        style={{ fieldSizing: "fixed" } as React.CSSProperties}
+                        className="h-56 min-h-56 w-full min-w-0 resize-y overflow-auto font-mono text-xs"
+                        wrap="off"
                         placeholder={
                           "async function search(query, resultSize) {\n  const res = await fetch('https://example.com/search?q=' + encodeURIComponent(query));\n  const data = await res.json();\n  return { items: data.results.map((r) => ({ title: r.title, url: r.url, text: r.snippet })) };\n}"
                         }
@@ -840,7 +847,9 @@ export function SearchSection({
                         id={`${fieldId}-scrape-script`}
                         value={textValue(draft.scrapeScript)}
                         onChange={(event) => patchDraft({ scrapeScript: event.target.value })}
-                        className="min-h-40 font-mono text-xs"
+                        style={{ fieldSizing: "fixed" } as React.CSSProperties}
+                        className="h-40 min-h-40 w-full min-w-0 resize-y overflow-auto font-mono text-xs"
+                        wrap="off"
                         placeholder={
                           "async function scrape(urls) {\n  return { urls: await Promise.all(urls.map(async (url) => {\n    const res = await fetch(url);\n    return { url, content: await res.text() };\n  })) };\n}"
                         }

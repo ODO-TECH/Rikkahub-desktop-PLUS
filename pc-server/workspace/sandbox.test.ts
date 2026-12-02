@@ -116,7 +116,7 @@ describe("探针实测", () => {
     expect(status.mechanism).toBe("none");
     expect(status.measured).toBe("not_enforced");
     expect(status.boundaryActive).toBe(false);
-    expect(status.notes.join(" ")).toContain("没有可用的系统级沙盒机制");
+    expect(status.notes.join(" ")).toContain("未检测到已安装的系统级文件沙盒");
   });
 
   test("区内（数据目录）可写是实测前提，写不进去时结论降级为 unknown", () => {

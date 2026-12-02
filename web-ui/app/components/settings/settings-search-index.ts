@@ -148,17 +148,6 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("general/app", "general.long_text_title"),
   row("general/app", "general.long_text_as_file", { keywords: "long_text" }),
   row("general/app", "general.long_text_threshold", { keywords: "long_text_threshold" }),
-  row("general/app", "general.subagent_title", { keywords: "subagent" }),
-  row("general/app", "general.subagent_enabled", { keywords: "subagent" }),
-  row("general/app", "general.subagent_max_concurrency", { keywords: "subagent", advanced: true }),
-  row("general/app", "general.subagent_max_tasks_per_call", {
-    keywords: "subagent",
-    advanced: true,
-  }),
-  row("general/app", "general.subagent_token_budget", { keywords: "subagent", advanced: true }),
-  row("general/app", "general.subagent_tools", { keywords: "subagent", advanced: true }),
-  row("general/app", "general.shell_title", { keywords: "shell" }),
-  row("general/app", "general.shell_path"),
   row("general/app", "general.tray_title"),
   row("general/app", "general.minimize_to_tray", { keywords: "tray" }),
 
@@ -219,42 +208,70 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("models/providers", "providers.balance_api_path", ADV),
   row("models/providers", "providers.balance_result_path", ADV),
 
-  // 模型 › 场景模型
+  // 模型 › 场景模型(只选模型)
   row("models/scenes", "models.feature.chat.title"),
   row("models/scenes", "models.feature.optimize.title"),
   row("models/scenes", "models.feature.fast.title", { keywords: "fast_model" }),
   row("models/scenes", "models.feature.translate.title"),
   row("models/scenes", "models.feature.compress.title"),
-  row("models/scenes", "models.feature.compress.budget_aging_title", { advanced: true }),
-  row("models/scenes", "models.feature.compress.budget_keep_title", { advanced: true }),
-  row("models/scenes", "models.feature.compress.budget_excerpt_title", { advanced: true }),
-  // S7 模型驱动上下文工具面:总开关与效率提示是卡内直放行,两个数值在折叠区里。
-  row("models/scenes", "models.feature.compress.tools_title", { keywords: "context_tools" }),
-  row("models/scenes", "models.feature.compress.tools_nudge_title", { keywords: "context_nudge" }),
-  row("models/scenes", "models.feature.compress.tools_nudge_gate_title", { advanced: true }),
-  row("models/scenes", "models.feature.compress.tools_read_budget_title", { advanced: true }),
-  // S-F1 工具结果裁剪:总开关直放,三个数值在折叠区里。
-  row("models/scenes", "models.feature.compress.clip_title", { keywords: "result_clip" }),
-  row("models/scenes", "models.feature.compress.clip_threshold_title", {
-    advanced: true,
-    keywords: "result_clip",
-  }),
-  row("models/scenes", "models.feature.compress.clip_head_title", {
-    advanced: true,
-    keywords: "result_clip",
-  }),
-  row("models/scenes", "models.feature.compress.clip_tail_title", {
-    advanced: true,
-    keywords: "result_clip",
-  }),
-  row("models/scenes", "models.feature.ocr.title"),
-  // DeepSeek 官方 OCR 三行都挂在 OCR 场景档同一张卡里;Key 与用途两行只在开关打开后出现,
-  // 搜到是跳页,行不在页面上时落点自然停在页面顶部(不会误跳别处)。
-  row("models/scenes", "models.feature.ocr.deepseek_title", { keywords: "deepseek_ocr" }),
-  row("models/scenes", "models.feature.ocr.deepseek_key_title", { keywords: "api_key" }),
+  // 视觉模型就是场景档里的一行(原 OCR 行,2026-12-01 改名);
+  // 文档解析是它下面独立的一组,各引擎配置行只在选中该引擎时出现。
+  row("models/scenes", "models.feature.ocr.vision_group", { keywords: "ocr_engine" }),
+  row("models/scenes", "models.feature.ocr.doc_group", { keywords: "ocr_doc" }),
+  row("models/scenes", "models.feature.ocr.engine_label", { keywords: "ocr_engine" }),
+  row("models/scenes", "models.feature.ocr.deepseek_key_title", { keywords: "deepseek_ocr" }),
   row("models/scenes", "models.feature.ocr.deepseek_purpose_title", { keywords: "ocr_purpose" }),
+  row("models/scenes", "models.feature.ocr.paddle_token_title", { keywords: "paddle_ocr" }),
+  row("models/scenes", "models.feature.ocr.paddle_model_title", { keywords: "paddle_ocr" }),
+  row("models/scenes", "models.feature.ocr.mineru_key_title", { keywords: "mineru" }),
+  row("models/scenes", "models.feature.ocr.mineru_model_title", { keywords: "mineru" }),
+  row("models/scenes", "models.feature.ocr.mineru_timeout_title", { keywords: "mineru" }),
   row("models/scenes", "models.feature.embedding.title", { keywords: "embedding" }),
   row("models/scenes", "models.feature.rerank.title", { keywords: "rerank" }),
+  row("models/scenes", "models.feature.memory.title", { keywords: "memory_model" }),
+  // 「百万鬼夜行」与场景档并列:开关关着时只显示一行,打开后六个参数平铺。
+  row("models/scenes", "orchestrator.title", { keywords: "orchestrator" }),
+  row("models/scenes", "orchestrator.enabled", { keywords: "orchestrator" }),
+  row("models/scenes", "orchestrator.plannerModelId"),
+  row("models/scenes", "orchestrator.plannerEffort"),
+  row("models/scenes", "orchestrator.executorModelId"),
+  row("models/scenes", "orchestrator.executorEffort"),
+  row("models/scenes", "orchestrator.plannerMaxRequests"),
+  row("models/scenes", "orchestrator.trigger"),
+
+  // 模型 › 场景模型设置(选完模型之后的策略)
+  row("models/scene-settings", "models.scene_settings_title", { keywords: "scene_settings" }),
+  row("models/scene-settings", "models.prompts_title", { keywords: "prompt" }),
+  row("models/scene-settings", "models.feature.compress.auto_title", { keywords: "auto_compact" }),
+  row("models/scene-settings", "models.feature.compress.budget_title", { keywords: "context_budget" }),
+  row("models/scene-settings", "models.feature.compress.budget_aging_title", { advanced: true }),
+  row("models/scene-settings", "models.feature.compress.budget_keep_title", { advanced: true }),
+  row("models/scene-settings", "models.feature.compress.budget_excerpt_title", { advanced: true }),
+  // S7 模型驱动上下文工具面:总开关与效率提示是卡内直放行,两个数值在折叠区里。
+  row("models/scene-settings", "models.feature.compress.tools_title", { keywords: "context_tools" }),
+  row("models/scene-settings", "models.feature.compress.tools_nudge_title", { keywords: "context_nudge" }),
+  row("models/scene-settings", "models.feature.compress.tools_nudge_gate_title", { advanced: true }),
+  row("models/scene-settings", "models.feature.compress.tools_read_budget_title", { advanced: true }),
+  // S-F1 工具结果裁剪:总开关直放,三个数值在折叠区里。
+  row("models/scene-settings", "models.feature.compress.clip_title", { keywords: "result_clip" }),
+  row("models/scene-settings", "models.feature.compress.clip_threshold_title", {
+    advanced: true,
+    keywords: "result_clip",
+  }),
+  row("models/scene-settings", "models.feature.compress.clip_head_title", {
+    advanced: true,
+    keywords: "result_clip",
+  }),
+  row("models/scene-settings", "models.feature.compress.clip_tail_title", {
+    advanced: true,
+    keywords: "result_clip",
+  }),
+  // 场景提示词
+  row("models/scene-settings", "models.prompt.optimize", { keywords: "prompt" }),
+  row("models/scene-settings", "models.prompt.title", { keywords: "prompt" }),
+  row("models/scene-settings", "models.prompt.translate", { keywords: "prompt" }),
+  row("models/scene-settings", "models.prompt.compress", { keywords: "prompt" }),
+  row("models/scene-settings", "models.prompt.ocr", { keywords: "prompt" }),
 
   // 媒体 › 生成服务
   literal("media/providers", "Base URL", { keywords: "base_url" }),
@@ -446,6 +463,19 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   literal("agent", "验证计划完成", { keywords: "agent_bot" }),
   literal("agent", "定时任务", { keywords: "agent_bot" }),
   literal("agent", "运行记录", { keywords: "agent_bot", advanced: true }),
+  // 工具运行环境(2026-12-01 从「通用 › 应用」迁来):子智能体 / 受限沙盒 / 终端路径。
+  row("agent", "general.subagent_title", { keywords: "subagent" }),
+  row("agent", "general.subagent_enabled", { keywords: "subagent" }),
+  row("agent", "general.subagent_max_concurrency", { keywords: "subagent", advanced: true }),
+  row("agent", "general.subagent_max_tasks_per_call", { keywords: "subagent", advanced: true }),
+  row("agent", "general.subagent_token_budget", { keywords: "subagent", advanced: true }),
+  row("agent", "general.subagent_tools", { keywords: "subagent", advanced: true }),
+  row("agent", "data.sandbox_title", { keywords: "sandbox" }),
+  row("agent", "data.sandbox_switch", { keywords: "sandbox" }),
+  row("agent", "data.sandbox_measured", { keywords: "sandbox" }),
+  row("agent", "data.sandbox_extra_dirs", { keywords: "sandbox" }),
+  row("agent", "general.shell_title", { keywords: "shell" }),
+  row("agent", "general.shell_path", { keywords: "shell" }),
 
   // 数据管理
   row("data", "data.backup_title"),
@@ -474,10 +504,6 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("data", "data.s3.secret_access_key"),
   row("data", "data.s3.path_style"),
   row("connectivity/server", "data.web_password_title", { keywords: "web_password" }),
-  row("connectivity/server", "data.sandbox_title", { keywords: "sandbox" }),
-  row("connectivity/server", "data.sandbox_switch", { keywords: "sandbox" }),
-  row("connectivity/server", "data.sandbox_measured", { keywords: "sandbox" }),
-  row("connectivity/server", "data.sandbox_extra_dirs", { keywords: "sandbox" }),
   row("connectivity/server", "data.debug_title"),
   row("connectivity/server", "data.debug_switch"),
   row("connectivity/server", "data.debug_port"),

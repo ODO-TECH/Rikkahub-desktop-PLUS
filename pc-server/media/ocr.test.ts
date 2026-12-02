@@ -85,6 +85,9 @@ function configure(overrides: Record<string, unknown> = {}) {
     logs: [],
     stats: { totalRequests: 0, failedRequests: 0, byProvider: {}, byGroup: {} },
     settings: {
+      // 引擎枚举是单源:DeepSeek 的调用链以 ocrEngine === "deepseek" 为前提,
+      // 旧开关 deepseekOcrEnabled 保留只作迁移/展示用途。
+      ocrDocEngine: "deepseek",
       deepseekOcrEnabled: true,
       deepseekOcrApiKey: "sk-ocr-test",
       deepseekOcrPurpose: "text_recognition",
@@ -97,16 +100,20 @@ function configure(overrides: Record<string, unknown> = {}) {
   nextBody = JSON.stringify({ page_count: 1, pages: [{ index: 0, text: "文字", finish_reason: "stop" }] });
 }
 
-test("就绪判定:开关与 Key 缺一都不算就绪,但只有「开关开 + 无 Key」要走报错档", () => {
-  configure({ deepseekOcrEnabled: false, deepseekOcrApiKey: "" });
+test("就绪判定:引擎为 deepseek 且 Key 已填才算就绪", () => {
+  configure({ ocrDocEngine: "none", deepseekOcrEnabled: false, deepseekOcrApiKey: "" });
   expect(isDeepSeekOcrRequested()).toBe(false);
   expect(isDeepSeekOcrConfigured()).toBe(false);
+  // 引擎还是 deepseek 但 Key 只有空白:不算就绪(走报错档,不静默换引擎)
   configure({ deepseekOcrEnabled: true, deepseekOcrApiKey: "   " });
   expect(isDeepSeekOcrRequested()).toBe(true);
   expect(isDeepSeekOcrConfigured()).toBe(false);
   configure({ deepseekOcrEnabled: true, deepseekOcrApiKey: "sk-x" });
   expect(isDeepSeekOcrRequested()).toBe(true);
   expect(isDeepSeekOcrConfigured()).toBe(true);
+  // Key 齐了但引擎切走:也不再算 DeepSeek 就绪
+  configure({ ocrDocEngine: "paddle", deepseekOcrApiKey: "sk-x" });
+  expect(isDeepSeekOcrConfigured()).toBe(false);
 });
 
 test("purpose 白名单:官方两值保留,其余一律 text_recognition", () => {

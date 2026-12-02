@@ -13,17 +13,33 @@ export interface ModelConfig {
   translateModeId: string;
   imageGenerationModelId: string;
   ocrModelId: string;
-  // ── DeepSeek 官方 OCR（PC-only：安卓 Settings 无对应字段，跨端导出整键剥离）──────────
-  // 语义是「换 OCR 引擎」，不是「多一个场景档」：开启后图片与「本地读不出字」的文档
-  // 附件都改调官方 POST /v1/tools/ocr，`ocrModelId` 退为失败时的回落引擎（见 §3 决策）。
-  // 默认关——关闭时 OCR 行为与引入前逐字一致（房规 §5「新能力默认关」）。
+  // ── OCR 分两条通道（PC-only：安卓 Settings 无对应字段，跨端导出整键剥离）───────────
+  // 用户 2026-12-01 拍板：视觉模型与文档解析**分开并立**，不再混成一个「引擎」枚举。
+  //   视觉模型 = ocrModelId（已有字段，读图转文字，无需凭据）
+  //   文档解析 = ocrDocEngine + 下列各引擎字段
+  // 文档解析引擎枚举与归一单源在 foundation/types/settings/ocr-config.ts。
+  /** none（默认，= 只用视觉模型）/ deepseek / paddle / mineru。 */
+  ocrDocEngine: string;
+  // ── DeepSeek 官方 OCR（ocrDocEngine=deepseek 时使用）──────────────────────
   // 计费：1.5 元/1000 页，按识别成功的页数计，客户端断开不取消识别、完成的照常计费。
+  // legacy：早期它是唯一可选引擎，靠这个布尔表达选择；现在保留供读盘迁移与展示。
   deepseekOcrEnabled: boolean;
-  /** 官方 API Key。空串 = 未配置：此时不静默回落，直接给人话错误（凭据口径见 docs/plan-deepseek-tools.md §3）。 */
+  /** 官方 API Key。空串 = 未配置：此时不静默回落，直接给人话错误。 */
   deepseekOcrApiKey: string;
-  /** 官方 purpose：text_recognition（默认，不含图片的 Word/PPT 直接提字、其余逐页）
-   *  | rich_layout_recognition（一律逐页，保留版式标记与坐标）。值域外的写入按默认落。 */
+  /** 官方 purpose：text_recognition（默认）| rich_layout_recognition（逐页保留版式）。 */
   deepseekOcrPurpose: string;
+  // ── PaddleOCR 官方托管 API（ocrDocEngine=paddle 时使用）─────────────────────
+  /** AI Studio Access Token；端点固定为 https://paddleocr.aistudio-app.com/api/v2/ocr/jobs，不可改。 */
+  paddleOcrToken: string;
+  /** 模型名，见 PADDLE_OCR_MODELS：PP-OCRv6 / PP-StructureV3 / PaddleOCR-VL-1.6 / PaddleOCR-VL-1.5。 */
+  paddleOcrModel: string;
+  // ── MinerU（ocrDocEngine=mineru 时使用）────────────────────────────────
+  /** v4 精准解析 API Token（`Authorization: Bearer <xxx>`）。 */
+  mineruApiKey: string;
+  /** pipeline（默认，快）/ vlm（版面理解更强、慢）。 */
+  mineruModelVersion: string;
+  /** 单任务轮询上限，秒。整本扫描书解析可能要几分钟。 */
+  mineruTimeoutSeconds: number;
   compressModelId: string;
   // 聊天模式自动压缩(PC 独有):生成前若上下文估算越过 contextWindow - reserveTokens,
   // 先按与手动压缩完全相同的记录/编码路径压一次再发请求。默认关——压缩会调用压缩模型,

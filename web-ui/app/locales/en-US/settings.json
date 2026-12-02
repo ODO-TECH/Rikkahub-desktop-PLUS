@@ -1,4 +1,40 @@
 {
+  "orchestrator": {
+    "title": "「百万鬼夜行」",
+    "description": "Configure the planner and executor, then select 百万鬼夜行 from a workspace Agent model menu. Unavailable in Chat mode. Plans are available in run details.",
+    "enabled": "Enable planner and executor",
+    "cost": "Both stages read conversation history. Input tokens may nearly double, and planning adds latency before execution.",
+    "plannerModelId": "Planner model",
+    "plannerEffort": "Planner reasoning",
+    "executorModelId": "Executor model",
+    "executorEffort": "Executor reasoning",
+    "plannerMaxRequests": "Planner request limit",
+    "limit_description": "1?8 requests, including retries and compaction. The planner can only read files and time; execution continues if planning fails.",
+    "trigger": "Planning frequency",
+    "first_turn": "Until the first successful plan",
+    "always": "Every user turn",
+    "unconfigured": "Not configured (disabled)",
+    "follow_model": "Follow conversation / assistant model",
+    "follow_effort": "Follow assistant reasoning",
+    "unavailable": "Model unavailable; select another",
+    "effort": {
+      "off": "Off",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Maximum",
+      "auto": "Auto"
+    },
+    "details": "Planning and execution details",
+    "details_summary": "Models, reasoning, limits and frequency",
+    "planner_desc": "The model that researches and writes the plan. Planning may only use read-only file and time tools.",
+    "executor_desc": "The model that carries out the plan. Leave empty to follow the conversation's current model.",
+    "effort_desc": "Reasoning effort for planning; higher is more thorough but slower and costlier.",
+    "executor_effort_desc": "Reasoning effort for execution. Leave empty to inherit the assistant's setting.",
+    "trigger_desc": "How often to re-plan. \"Until the first successful plan\" plans once; \"every user turn\" re-plans each turn."
+  },
   "nav": {
     "subtitle": "Local settings",
     "general": "General",
@@ -92,7 +128,17 @@
       "context_tools": "model-driven compaction,self-managed context,fold,recall originals,compress,decompress,read_original,search_context,context_status",
       "context_nudge": "efficiency hint,growth,threshold,nudge,compaction reminder",
       "workspace_tools": "workspace,tools,run_code,programmatic,folding,ptc,timeout,contract,line numbers,dedup,coverage,continuation,discovery",
-      "result_clip": "clip,truncate,head,tail,middle,tool result,omit,save tokens"
+      "result_clip": "clip,truncate,head,tail,middle,tool result,omit,save tokens",
+      "memory_model": "memory model,recall",
+      "scene_settings": "compaction policy,context budget,prompts,orchestrator",
+      "prompt": "prompt,system prompt,instruction",
+      "auto_compact": "auto compact,compaction,token limit",
+      "context_budget": "context budget,window trim,tool aging",
+      "orchestrator": "百万鬼夜行,orchestrator,planner,executor,two-stage",
+      "ocr_engine": "OCR,engine,paddle,mineru,deepseek OCR",
+      "paddle_ocr": "PaddleOCR,PaddleOCR-VL,layout parsing,aistudio",
+      "mineru": "MinerU,precise parsing,document parsing",
+      "ocr_doc": "document parsing,pdf,scan,markdown"
     }
   },
   "subnav": {
@@ -102,7 +148,8 @@
     },
     "models": {
       "providers": "Providers",
-      "scenes": "Scene models"
+      "scenes": "Scene models",
+      "scene_settings": "Scene settings"
     },
     "media": {
       "providers": "Generation services",
@@ -1097,7 +1144,9 @@
     "compress_engine": {
       "chat": "Chat engine",
       "pi": "Workspace engine (pi)",
-      "pi_note": "The workspace engine uses pi's native compaction. This prompt ships with the engine and is read-only. Incremental updates and oversized turns use dedicated variants of the same scheme."
+      "pi_note": "The workspace engine uses pi's native compaction. This prompt ships with the engine and is read-only. Incremental updates and oversized turns use dedicated variants of the same scheme.",
+      "kernel": "Agent kernel",
+      "kernel_desc": "Used by the Agent kernel when context approaches the limit. Conversation-history compaction uses the editable prompt on the other tab."
     },
     "prompt": {
       "title": "Auto Title",
@@ -1173,12 +1222,46 @@
         "desc": "A fallback image-to-text channel for chat models without vision input. When unset, this channel is unavailable.",
         "deepseek_title": "DeepSeek OCR (official API)",
         "deepseek_desc": "When enabled, images are recognized by DeepSeek's official OCR endpoint. Documents are only sent there when local parsing yields no text, so plain-text PDFs/Word/PPT keep being parsed locally at no cost. If the official call fails, recognition falls back to the OCR model above. Billed per recognized page: ¥1.5 / 1000 pages.",
-        "deepseek_key_title": "DeepSeek API key",
-        "deepseek_key_desc": "Get one at platform.deepseek.com. This engine only talks to the official DeepSeek endpoint — without a key it cannot be used.",
-        "deepseek_purpose_title": "Recognition mode",
-        "deepseek_purpose_desc": "Per-page layout recognition emits layout markers and coordinates, which suits heavily formatted scans.",
+        "deepseek_key_title": "DeepSeek API Key",
+        "deepseek_key_desc": "Get it from platform.deepseek.com. This engine only talks to DeepSeek's official API; without a key it cannot run.",
+        "deepseek_purpose_title": "Recognition purpose",
+        "deepseek_purpose_desc": "Page-by-page layout recognition emits layout markers and coordinate text for each page; suited to complex scans.",
         "purpose_text": "Text recognition (default)",
-        "purpose_rich": "Per-page layout recognition"
+        "purpose_rich": "Per-page layout recognition",
+        "engine_title": "OCR engine",
+        "engine_desc": "Pick one engine to turn images and scans into text. Every engine except \"Vision model\" falls back to the vision model on failure; the reason is recorded in the error center.",
+        "engine_label": "Parsing service",
+        "engine": {
+          "none": "None (local parsing only)",
+          "deepseek": "DeepSeek official",
+          "paddle": "PaddleOCR official",
+          "mineru": "MinerU"
+        },
+        "engine_hint": {
+          "none": "Nothing is sent to an external service; only local parsing and the vision model above are used.",
+          "deepseek": "DeepSeek's official tool API, billed at 1.5 CNY per 1000 pages. Accepts PDF, Word, PPT and common bitmaps.",
+          "paddle": "PaddleOCR's official hosted API with a fixed endpoint; only an AI Studio access token is needed. Pick a plain OCR or a document parsing model.",
+          "mineru": "MinerU precise parsing produces the best markdown for formulas and tables, but queues before running."
+        },
+        "paddle_url_title": "Endpoint URL",
+        "paddle_url_desc": "Copy it from your aistudio deployment, e.g. https://xxxx.aistudio-app.com/layout-parsing (PaddleOCR and PaddleOCR-VL are separate deployments).",
+        "paddle_token_title": "AI Studio Access Token",
+        "paddle_token_desc": "Get it from the Access Token page on aistudio.baidu.com. The endpoint is fixed to the official host, so no URL is needed.",
+        "mineru_key_title": "MinerU API Token",
+        "mineru_key_desc": "Get it from your mineru.net account. Limit: 200 MB / 200 pages per file.",
+        "mineru_model_title": "Parsing model",
+        "mineru_model_desc": "pipeline is faster and fine for ordinary PDFs; vlm understands complex layouts better but is slower.",
+        "mineru_model_pipeline": "pipeline (default, fast)",
+        "mineru_model_vlm": "vlm (stronger, slower)",
+        "mineru_timeout_title": "Wait limit (seconds)",
+        "mineru_timeout_desc": "MinerU queues before parsing, so a full scanned book can take minutes. 30–3600 seconds; give up on timeout.",
+        "vision_group": "Vision model",
+        "vision_group_desc": "Use the chat model itself to read images and turn them into text in the context. For chat models that cannot see images; needs no credentials.",
+        "doc_group": "Document parsing",
+        "doc_group_desc": "Hand PDFs, scans and images to an external service for structured extraction as Markdown or plain text. Leave it off to keep parsing local.",
+        "paddle_model_title": "Parsing model",
+        "paddle_model_desc": "PP-OCRv6 extracts text only; PP-StructureV3 and the PaddleOCR-VL models produce layout-aware markdown.",
+        "paddle_endpoint_note": "Fixed endpoint: {{endpoint}}"
       },
       "image": {
         "title": "Image generation",
@@ -1196,7 +1279,13 @@
         "title": "Memory model",
         "desc": "The chat model used to deduplicate memory writes and to organize memories periodically. When unset, dedup only skips exact duplicates and auto organize never runs."
       }
-    }
+    },
+    "scene_only_note": "Pick a model per scene; the OCR engine selector sits right under the OCR row. Compression, context budget and prompts live in the sibling \"Scene settings\" page.",
+    "scene_settings_title": "Scene runtime policies",
+    "scene_settings_desc": "The decisions after choosing a model: when to auto-compact, what to do when context fills up, and what the prompts say.",
+    "scene_settings_hint": "Compression, context budget, result clipping and prompts are all in \"Scene settings\".",
+    "prompts_title": "Scene prompts",
+    "prompts_desc": "Each prompt is used only when that scene calls a model. Leave blank to use the built-in default."
   },
   "mcp": {
     "requires_workspace": "Requires workspace",
@@ -1282,7 +1371,7 @@
       "env": "Environment variables",
       "env_desc": "Injected into the spawned process, typically for API keys and other credentials.",
       "sandbox_active": "Restricted sandbox is active: local servers run as low-integrity processes and can only write to the data directory and workspaces. Everywhere else — including the server's own data directory — is read-only. If the server needs to write to its own data directory, add it under \"Sandbox writable directories\" below; changes take effect after restart.",
-      "sandbox_pending": "Restricted sandbox is enabled and takes effect after restart. Local servers will then run as low-integrity processes and can only write to the data directory and workspaces.",
+      "sandbox_pending": "Sandbox configuration is saved. Local servers inherit system file write restrictions after restart.",
       "sandbox_off": "Local servers run with normal permissions and can write anywhere in your user profile. With the restricted sandbox enabled, they can only write to the data directory and workspaces.",
       "sandbox_container": "Container deployment: local servers can only write to directories mounted read-write (data directory and workspaces).",
       "sandbox_dirs": "Sandbox writable directories",
@@ -1295,7 +1384,8 @@
       "needs_approval": "Needs approval",
       "collapse": "Collapse",
       "expand": "Expand",
-      "default_name": "MCP server"
+      "default_name": "MCP server",
+      "sandbox_linux": "Restricted sandbox is active: local servers inherit file content write restrictions. Declare any additional writable data directories below, then restart. Some file metadata operations, reads and networking remain available."
     },
     "entry_n": "Entry {{n}}",
     "entry_name_ph": "(optional) entry name",
@@ -1964,11 +2054,11 @@
     "web_listen_copied": "Reverse proxy target copied",
     "web_listen_copy_failed": "Copy failed — select the address manually",
     "sandbox_title": "Restricted sandbox",
-    "sandbox_desc": "Limits the backend process to writing inside workspaces and its own data directory; everything else is read-only. Enforced by the Windows kernel; takes effect after restart.",
+    "sandbox_desc": "Restricts file writes by the backend and local tools after restart. Linux protects file contents; some metadata operations remain available. Reads and network access stay open.",
     "sandbox_switch": "Enable restricted sandbox",
     "sandbox_switch_hint": "Once enabled, writes by the agent outside workspaces and the data directory are rejected by the operating system; workspace reads and writes are unaffected.",
     "sandbox_measured": "Boundary check",
-    "sandbox_measured_desc": "Result of a probe file the backend writes outside workspaces at startup; stated separately from the toggle above.",
+    "sandbox_measured_desc": "Reports file protection from system enforcement and startup checks. Resource ceilings are reported separately.",
     "sandbox_badge_enforced": "Enforced",
     "sandbox_badge_not_enforced": "Not enforced",
     "sandbox_badge_unknown": "Unknown",
@@ -1976,7 +2066,7 @@
     "sandbox_restart_now": "Restart now",
     "sandbox_save_failed": "Failed to save the sandbox toggle",
     "sandbox_extra_dirs": "Extra writable directories",
-    "sandbox_extra_dirs_desc": "Declare sandbox exceptions for external tool directories used by skills, one absolute path per line. These directories become writable under the restricted sandbox. Drive roots, system directories, and the user profile root are rejected.",
+    "sandbox_extra_dirs_desc": "Declare extra writable directories, one existing absolute path per line, then restart. System, drive and user home roots are rejected.",
     "sandbox_extra_dirs_placeholder": "D:\\tools\\data",
     "sandbox_extra_dirs_save": "Save directories",
     "sandbox_extra_dirs_saved": "Saved — takes effect after restart",
@@ -2009,7 +2099,11 @@
     },
     "progress_mb": "{{loaded}} / {{total}} MB · {{percent}}%",
     "progress_percent": "{{percent}}%",
-    "delete_backup": "Delete this backup"
+    "delete_backup": "Delete this backup",
+    "sandbox_resource_values": "Memory: {{memory}}; processes/tasks: {{tasks}}; CPU cores: {{cpus}}.",
+    "sandbox_resource_unlimited": "unlimited",
+    "sandbox_resource_unavailable": "Resource ceilings could not be confirmed. File protection is reported separately.",
+    "sandbox_resource_hint": "Memory and CPU are unlimited by default, with a generous process ceiling. Linux counts include threads. Startup configuration can adjust or disable these ceilings."
   },
   "hotkeys": {
     "reset_all": "Reset all to defaults",

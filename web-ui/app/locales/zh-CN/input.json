@@ -73,6 +73,8 @@
     }
   },
   "model_list": {
+    "orchestrator": "\u767e\u4e07\u9b3c\u591c\u884c",
+    "orchestrator_configure": "\u8bf7\u5148\u914d\u7f6e",
     "ability_tool": "工具",
     "ability_reasoning": "推理",
     "select_model": "选择模型",
@@ -194,14 +196,16 @@
     "sandbox_enforced": "系统边界：已生效",
     "sandbox_not_enforced": "系统边界：未启用",
     "sandbox_mismatch": "系统边界：声明受限但实测未生效",
-    "sandbox_enforced_detail": "越界写入由操作系统直接拒绝，权限档位只决定要不要多问一句。",
+    "sandbox_enforced_detail": "文件写入受系统策略限制，权限档位仍决定应用层审批。",
     "sandbox_mismatch_detail": "部署声明了受限档，但实测工作区外仍可写：越界目前只靠应用层审批与危险命令清单。",
     "sandbox_off_detail": "未启用系统边界：越界只靠应用层审批与危险命令清单。",
-    "sandbox_enable_hint": "可在「设置 › 网络 › Web 服务」开启受限沙盒，由操作系统内核强制工作区外只读。",
+    "sandbox_enable_hint": "可在「设置 › 通用 › 应用」开启受限沙盒，重启后生效。",
     "sandbox_rw_mounts": "rw 挂载点（仍受目录权限约束）：{{areas}}",
     "sandbox_mechanism_windows": "Windows 低完整性内核",
-    "sandbox_mechanism_container": "容器挂载表",
-    "sandbox_mechanism_none": "无"
+    "sandbox_mechanism_container": "容器只读挂载",
+    "sandbox_mechanism_none": "无",
+    "sandbox_mechanism_linux": "Linux 文件写入限制",
+    "sandbox_linux_detail": "区外文件内容写入由内核拒绝；部分文件元数据操作、读取和网络不在此保护范围内。"
   },
   "integrations": {
     "title": "MCP 与拓展",

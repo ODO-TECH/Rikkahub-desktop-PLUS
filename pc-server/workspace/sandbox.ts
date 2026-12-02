@@ -1,14 +1,8 @@
-// workspace/sandbox.ts — 沙盒档位：声明 / 实测 / 汇报（跨平台同一份承诺）
-//
-// 承诺（受限档一句话）：agent 进程只能写工作区与自身数据目录；其余位置要么写不进去
-// （Windows 低完整性内核拦截 / 容器只读根 fs），要么根本看不见（容器未挂载的宿主机路径）。
-//
-// 两个实现、一份声明、一次实测——这是"两处维护"问题的收口点：
-//   - Windows：把 agent 进程降到"低完整性"（Mandatory Integrity Control）。内核的
-//     no-write-up 规则让它写不了任何 Medium 及以上的对象；工作区被标成 Low 才可写
-//     （icacls /setintegritylevel (OI)(CI)L）。降级需 SeRelabelPrivilege ⇒ 一次管理员授权。
-//   - Docker：挂载表就是边界（:rw 只给工作区，其余 :ro 或不挂载）+ 只读根 fs。
-// 机制不同、承诺相同，所以"策略"只声明一次，"实测"只有一份探针。
+// workspace/sandbox.ts — File enforcement, syscall filtering and resources are
+// reported separately. Windows MIC is no-write-up (lowering one's own duplicated
+// token requires no elevation), Linux Landlock protects content mutation with
+// documented metadata gaps, and Docker kernel mounts enforce ro/rw policy.
+// A mount-table read observes policy; it does not install a sandbox.
 //
 // 实测（probe）：
 //   Windows = 往 %LOCALAPPDATA%\Temp 写临时文件。写成功 ⇒ 没有边界；写被拒 ⇒ 边界在起作用。
@@ -25,6 +19,10 @@ import { dataDir } from "../foundation/paths";
 import { RUNNING_IN_CONTAINER, RUNTIME_PLATFORM } from "../foundation/platform";
 import { collectFolderWorkspaceRoots, readSandboxLabelRecord } from "./labeling";
 import { peekSandboxExtraWritableDirs } from "../persistence/json-store";
+import { linuxSandboxReport } from "./linux-sandbox";
+import { windowsJobResourceStatus } from "./windows-job";
+import { cgroupResourceStatus } from "./cgroup-status";
+import type { SandboxResourceStatus } from "./resource-policy";
 
 export type SandboxTier = "off" | "restricted" | "full";
 export type SandboxMeasurement = "enforced" | "not_enforced" | "unknown";
@@ -43,7 +41,13 @@ export interface SandboxStatus {
   /** 探针失败原因（写不进去时的 errno/错误码），成功则为空 */
   probeError: string;
   /** 边界机制：windows_integrity / container_mounts / none */
-  mechanism: "windows_integrity" | "container_mounts" | "none";
+  mechanism: "windows_integrity" | "linux_landlock" | "container_mounts" | "none";
+  filesystem: { scope: "integrity_write" | "content_write" | "mounts" | "none"; landlockAbi: number | null; metadataProtected: boolean };
+  syscalls: { filtered: boolean | null; noNewPrivileges: boolean | null };
+  resources: SandboxResourceStatus;
+  /** The application does not install an outbound network policy. */
+  network: "not_configured";
+  configurable: boolean;
   /** 标为 rw 的挂载点（不代表当前 uid 一定可写；Windows 恒空——由内核按完整性级别决定） */
   rwMounts: string[];
   /** 声明与实测的差异说明（无差异则为空数组） */
@@ -93,6 +97,7 @@ function probeWrite(dir: string, tag: string): { ok: boolean; error: string; mis
 function detectMechanism(): SandboxStatus["mechanism"] {
   if (RUNNING_IN_CONTAINER) return "container_mounts";
   if (RUNTIME_PLATFORM === "win") return "windows_integrity";
+  if (process.platform === "linux" && linuxSandboxReport()) return "linux_landlock";
   return "none";
 }
 
@@ -212,7 +217,7 @@ export function initSandbox(): SandboxStatus {
   } else if (mechanism === "container_mounts") {
     if (linuxMounts?.rootReadOnly === true) {
       measured = explicitProbe && outside.ok ? "not_enforced" : "enforced";
-      notes.push("容器根 fs 为只读挂载，区外写入由挂载表拒绝。");
+      notes.push("容器根 fs 为只读挂载；内核挂载权限执行限制，额外 rw 挂载仍可写。");
       if (explicitProbe && outside.ok) {
         notes.push(`探针位置可写(${probePath}):存在 rw 例外挂载，不能宣称全局边界。`);
       } else if (explicitProbe && outside.missing) {
@@ -225,6 +230,11 @@ export function initSandbox(): SandboxStatus {
       measured = "unknown";
       notes.push("无法读取 /proc/self/mounts 的根 fs 挂载标志，不能判定容器边界。");
     }
+  } else if (mechanism === "linux_landlock") {
+    const report = linuxSandboxReport()!;
+    measured = report.outsideCreateDenied && report.outsideTruncateDenied ? "enforced" : "unknown";
+    notes.push(`Landlock ABI ${report.landlockAbi}:已验证区外创建、截断被拒绝；部分 chmod/chown/扩展属性等元数据操作不受此机制保护。`);
+    notes.push("seccomp 已安装；网络访问和区外读取未隔离。新增可写目录需重启后端。");
   } else {
     // Linux 桌面没有低完整性/挂载表这类系统级边界机制；"/" 的 EACCES 只是权限不足。
     measured = "not_enforced";
@@ -237,7 +247,7 @@ export function initSandbox(): SandboxStatus {
   if (tier === "restricted" && measured === "not_enforced") {
     notes.push(
       mechanism === "none"
-        ? "声明为受限档，但当前平台没有可用的系统级沙盒机制(仅 Windows 低完整性和容器挂载部署支持)。"
+        ? "声明为受限档，但未检测到已安装的系统级文件沙盒。Linux 需要通过原生启动器运行。"
         : "声明为受限档，但实测没有系统边界:区外仍可能可写(检查容器 read_only 与挂载表)。",
     );
   }
@@ -262,6 +272,19 @@ export function initSandbox(): SandboxStatus {
     notes.push(...integrityLabelNotes(tier));
   }
 
+  const linuxReport = mechanism === "linux_landlock" ? linuxSandboxReport() : null;
+  const resources: SandboxResourceStatus = process.platform === "win32" ? windowsJobResourceStatus()
+    : linuxReport?.resources ?? (process.platform === "linux" ? cgroupResourceStatus() : {
+      mechanism: "none", state: "unavailable", memoryBytes: null, processLimit: null,
+      countsThreads: false, cpus: null, detail: "No resource controller",
+    });
+  if (mechanism === "linux_landlock" || mechanism === "windows_integrity" || mechanism === "container_mounts") {
+    notes.push(`资源限制:${resources.state};${resources.detail}`);
+  }
+  const kernelStatus = process.platform === "linux" ? (() => {
+    try { return readFileSync("/proc/self/status", "utf8"); } catch { return ""; }
+  })() : "";
+
   cached = {
     tier,
     measured,
@@ -270,6 +293,15 @@ export function initSandbox(): SandboxStatus {
     probePath,
     probeError: !outside.ok && (outside.missing || outside.error) ? outside.error : "",
     mechanism,
+    filesystem: {
+      scope: mechanism === "linux_landlock" ? "content_write" : mechanism === "windows_integrity" ? "integrity_write" : mechanism === "container_mounts" ? "mounts" : "none",
+      landlockAbi: linuxReport?.landlockAbi ?? null,
+      metadataProtected: mechanism === "container_mounts" && measured === "enforced",
+    },
+    syscalls: { filtered: kernelStatus ? /^Seccomp:\s+2$/m.test(kernelStatus) : null, noNewPrivileges: kernelStatus ? /^NoNewPrivs:\s+1$/m.test(kernelStatus) : null },
+    resources,
+    network: "not_configured",
+    configurable: !RUNNING_IN_CONTAINER && (process.platform === "win32" || process.platform === "linux"),
     rwMounts,
     notes,
     checkedAt: Date.now(),

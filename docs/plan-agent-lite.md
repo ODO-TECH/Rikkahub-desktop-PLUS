@@ -3,7 +3,7 @@
 > 2026-11-28 执行修正：按用户指令在 0.2.1 主线开发，Bun 更新最后处理。S3 的异步进程/工作区 Bash 登记与关停、S5 五项回归已落地；同步 spawnSync 尚未纳入 PID 登记。S6 核实发现 MCP 已在工作区暴露，旧前提有误，保留现有审批行为。详见工作区 `docs/audit-codex-s3-s5-s6-2026-11-28.md`；下文旧进度、数字和“并行/待批准”均为原计划历史。
 > 进度（2026-11-27）：**S0、S1、S2、S4 已完成**；S3、S5 待批准；S6 条件触发；S8 可选。
 > 完成记录：S1 会话收尾对账 + FTS 行号目录（含计数守卫测试）；S2 代理探测守卫（R1-7 已有缓存，本次只补测试与诊断）；S4 升级冒烟脚本与 0.2.1 样本（Windows/WSL 实测通过）。
-> 目标仓库：`rikkahub-alpha`（0.2.1 主线）。`rikkahub-sekibanki`（Orchestrator O1）与 `rikkahub-reimu`（跨平台沙盒）是参照预览副本，alpha 验收后再同步。
+> 目标仓库：`rikkahub-alpha`（现为 0.2.2 基线，0.2.3 在此开发）。`rikkahub-suika`（Orchestrator）与 `rikkahub-reimu`（跨平台沙盒）已于 2026-11-28 合入 alpha 并归档，不再同步。
 > 姊妹文档：[dev-workflow.md](dev-workflow.md)（流程规范，本批同改）、[plan-orchestrator.md](plan-orchestrator.md)、[plan-swarm.md](plan-swarm.md)；工作区 `docs/audit-upstream-fixes-2026-11-24.md`（v5 对照，已完成）。
 > 开工前快照：工作区 `backups/agent-lite-plan-20261127/`（三棵树源码 zip + manifest.json，sha256 已记）。
 > 本文只描述方案，未改动任何代码。
@@ -140,9 +140,9 @@ v5 的 9 项数据安全 / 协议兼容修复已在 2026-11-24 审计中确认 a
 S0 ✅ → S1 ✅ → S2 ✅ → S3 → **S4 ✅（已提前完成）** → S5 →（S6 条件触发）→（S8 可选，单独拍板）；Bun 升级见 plan-bun-upgrade.md，并行推进
 ```
 
-- S5 改 `driver.ts`，与 plan-orchestrator O1（sekibanki 已实现、待合入 alpha）有重叠：**先 O1 合入再做 S5 的改动部分**，或 S5 本轮只加测试。
+- S5 改 `driver.ts`，与 plan-orchestrator O1 有重叠：O1 已于 2026-11-28 合入 alpha，S5 的改动部分可直接在 alpha 上做。
 - 每个故事做完停下来报告 + 等验收，再进下一个（dev-workflow §1）。
-- alpha 验收后同步 sekibanki / reimu（内核字节一致原则）；同步前各自再快照一次。
+- 只在 alpha 上开发；`rikkahub-suika` / `rikkahub-reimu` 已归档，不再同步（dev-workflow §12「分支状态」）。
 - 与 plan-swarm 的关系：swarm M1 也改 `driver.ts`，排在 S5 之后，避免三方并行冲突。
 
 ## 6. 验证口径
@@ -165,7 +165,7 @@ S0 ✅ → S1 ✅ → S2 ✅ → S3 → **S4 ✅（已提前完成）** → S5 �
 3. 启动清扫是否自动杀残留进程（**只报清单，不自动杀**）。
 4. S5 是否改 `driver.ts`（**先只加测试**；发现真实复用路径才最小修复，不动 O1 代码）。
 5. `--splitting` 是否试（**本轮不做**，S3 之后单独评估）；Bun 升级按独立计划推进（默认目标 1.4.5）。
-6. 故事落点（**全部 alpha**，验收后同步 sekibanki / reimu）。
+6. 故事落点（**全部 alpha**；预览副本已归档，不再同步）。
 
 ## 8. 备份与回滚
 

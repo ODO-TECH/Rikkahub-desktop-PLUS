@@ -18,15 +18,15 @@
     "webview2-data",
     "yukkuri-sdk"
   ],
-  "note": "Independent source tree for RikkaHub Desktop PLUS 0.2.2",
-  "version": "0.2.2",
+  "note": "Independent source tree for RikkaHub Desktop PLUS 0.2.3",
+  "version": "0.2.3",
   "kernel": "agent-kernel/src",
   "desktopAdapter": "pc-server/kernel-engine",
   "defaultExecutionMode": "agent",
   "piCheckoutRequired": false,
   "oauthSnapshot": "vendor/pi-auth",
   "testReport": "alpha-evidence/alpha2/REPORT.md",
-  "releaseDirectory": "../release-0.2.2",
+  "releaseDirectory": "../release-0.2.3",
   "additionalBackups": [
     "../backups/alpha-retired-pi-20261122.zip",
     "../backups/alpha-legacy-pi-build-20261122",

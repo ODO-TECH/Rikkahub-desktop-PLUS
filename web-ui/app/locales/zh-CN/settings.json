@@ -1,4 +1,40 @@
 {
+  "orchestrator": {
+    "title": "「百万鬼夜行」",
+    "description": "先由规划模型调研，再由执行模型完成任务。启用并配置后，在工作区 Agent 的模型菜单中选择「百万鬼夜行」。纯对话不可使用，规划结果可在运行详情中查看。",
+    "enabled": "启用双模型规划与执行",
+    "cost": "两个阶段会分别读取历史，输入 token 开销可能接近翻倍，开始执行前也需等待规划完成。",
+    "plannerModelId": "规划模型",
+    "plannerEffort": "规划思考档",
+    "executorModelId": "执行模型",
+    "executorEffort": "执行思考档",
+    "plannerMaxRequests": "规划请求上限",
+    "limit_description": "1–8 次，含重试和上下文压缩。规划仅使用只读文件和时间工具，失败则直接执行。",
+    "trigger": "规划频率",
+    "first_turn": "会话首次成功规划前",
+    "always": "每个用户回合",
+    "unconfigured": "未配置（不启用）",
+    "follow_model": "跟随会话 / 助手模型",
+    "follow_effort": "沿用助手思考档",
+    "unavailable": "模型不可用，请重新选择",
+    "effort": {
+      "off": "关闭",
+      "minimal": "极低",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "xhigh": "极高",
+      "max": "最高",
+      "auto": "自动"
+    },
+    "details": "规划与执行细节",
+    "details_summary": "模型、思考档、上限与频率",
+    "planner_desc": "负责调研与写计划的模型。规划阶段只用只读文件与时间工具。",
+    "executor_desc": "按计划实际执行的模型。留空则沿用会话当前模型。",
+    "effort_desc": "规划阶段的思考档，越高越细致但更慢更贵。",
+    "executor_effort_desc": "执行阶段的思考档，留空则沿用助手的设置。",
+    "trigger_desc": "多久重新规划一次。会话首次成功规划前只规划一次，每个回合则每轮都重来。"
+  },
   "nav": {
     "subtitle": "本地设置中心",
     "general": "通用",
@@ -92,7 +128,17 @@
       "context_tools": "模型压缩,自己管理上下文,折叠,召回原文,compress,decompress,read_original,search_context,context_status",
       "context_nudge": "效率提示,增速,阈值,nudge,提醒压缩",
       "workspace_tools": "工作区,工具,run_code,程序化,折叠,ptc,超时,契约,行号,去重,覆盖率,续读,发现行",
-      "result_clip": "裁剪,截断,头尾,中段,工具结果,clip,省略,省 token"
+      "result_clip": "裁剪,截断,头尾,中段,工具结果,clip,省略,省 token",
+      "memory_model": "记忆模型,记忆,召回",
+      "scene_settings": "压缩策略,上下文预算,提示词,百万鬼夜行,运行策略",
+      "prompt": "提示词,提示语,系统提示,prompt,system prompt",
+      "auto_compact": "自动压缩,压缩时机,上下文满了,compact",
+      "context_budget": "上下文预算,窗口裁剪,工具输出老化,budget",
+      "orchestrator": "百万鬼夜行,双模型,规划,planner,executor,双阶段",
+      "ocr_engine": "OCR,识别引擎,文字识别,paddle,mineru,deepseek OCR",
+      "paddle_ocr": "PaddleOCR,PaddleOCR-VL,版面解析,aistudio",
+      "mineru": "MinerU,精准解析,文档解析",
+      "ocr_doc": "文档解析,PDF,扫描件,OCR,mnarkdown"
     }
   },
   "subnav": {
@@ -102,7 +148,8 @@
     },
     "models": {
       "providers": "供应商",
-      "scenes": "场景模型"
+      "scenes": "场景模型",
+      "scene_settings": "场景模型设置"
     },
     "media": {
       "providers": "生成服务",
@@ -1097,7 +1144,9 @@
     "compress_engine": {
       "chat": "对话引擎",
       "pi": "工作区引擎 (pi)",
-      "pi_note": "工作区引擎使用 pi 原生压缩机制，此提示词随引擎内置、不可编辑。增量更新与超大回合另有同机制的专用变体。"
+      "pi_note": "工作区引擎使用 pi 原生压缩机制，此提示词随引擎内置、不可编辑。增量更新与超大回合另有同机制的专用变体。",
+      "kernel": "Agent 内核",
+      "kernel_desc": "Agent 内核在上下文接近上限时使用此内置摘要指令。会话历史压缩使用另一页的可编辑指令。"
     },
     "prompt": {
       "title": "标题自动生成",
@@ -1178,7 +1227,41 @@
         "deepseek_purpose_title": "识别用途",
         "deepseek_purpose_desc": "逐页版式识别会为每一页输出版式标记与坐标文本，适合排版复杂的扫描件。",
         "purpose_text": "文字识别（默认）",
-        "purpose_rich": "逐页版式识别"
+        "purpose_rich": "逐页版式识别",
+        "engine_title": "OCR 引擎",
+        "engine_desc": "选一个引擎把图片和扫描件转成文字。除了「视觉模型」，其它引擎失败时会自动回落到视觉模型，回落原因记进错误中心。",
+        "engine_label": "解析服务",
+        "engine": {
+          "none": "不使用（只走本地解析）",
+          "deepseek": "DeepSeek 官方",
+          "paddle": "PaddleOCR 官方",
+          "mineru": "MinerU"
+        },
+        "engine_hint": {
+          "none": "文档与图片都不送外部服务，只用本地解析与上面的视觉模型。",
+          "deepseek": "DeepSeek 官方工具接口，按页计费 1.5 元/1000 页。吃 PDF、Word、PPT 与常见位图。",
+          "paddle": "PaddleOCR 官方托管 API，端点固定，只需 AI Studio Access Token。可选纯 OCR 或文档解析模型。",
+          "mineru": "MinerU 精准解析，输出的 Markdown 对公式与表格还原最好，但需要排队等待。"
+        },
+        "paddle_url_title": "接口地址",
+        "paddle_url_desc": "在 aistudio 部署 PaddleOCR 后复制，形如 https://xxxx.aistudio-app.com/layout-parsing（PaddleOCR 与 PaddleOCR-VL 各是一份部署）。",
+        "paddle_token_title": "AI Studio Access Token",
+        "paddle_token_desc": "在 aistudio.baidu.com 的 Access Token 页面获取。端点已固定为官方托管地址，无需填地址。",
+        "mineru_key_title": "MinerU API Token",
+        "mineru_key_desc": "在 mineru.net 的个人中心获取。单文件上限 200 MB / 200 页。",
+        "mineru_model_title": "解析模型",
+        "mineru_model_desc": "pipeline 更快、对普通 PDF 足够；vlm 版面理解更强，适合复杂排版但更慢。",
+        "mineru_model_pipeline": "pipeline（默认，快）",
+        "mineru_model_vlm": "vlm（更强，慢）",
+        "mineru_timeout_title": "等待上限（秒）",
+        "mineru_timeout_desc": "MinerU 要排队解析，整本扫描书可能要几分钟。30–3600 秒，超时则放弃本次识别。",
+        "vision_group": "视觉模型",
+        "vision_group_desc": "用聊天模型本身读图，把图片转成文字放进上下文。用于不支持视觉输入的聊天模型，不需要额外凭据。",
+        "doc_group": "文档解析",
+        "doc_group_desc": "把 PDF、扫描件、图片交给外部服务做结构化提取，产出 Markdown 或纯文本。未选择时文档仍走本地解析。",
+        "paddle_model_title": "解析模型",
+        "paddle_model_desc": "PP-OCRv6 只提文字；PP-StructureV3 与 PaddleOCR-VL 系列产出带版式的 Markdown。",
+        "paddle_endpoint_note": "固定端点：{{endpoint}}"
       },
       "image": {
         "title": "图像生成",
@@ -1196,7 +1279,13 @@
         "title": "记忆模型",
         "desc": "记忆写入去重与定期整理使用的聊天模型。未设置时：去重只跳过完全重复的内容，自动整理不会触发。"
       }
-    }
+    },
+    "scene_only_note": "这里给每个场景挑模型；OCR 的引擎选择就在 OCR 那一行下面。压缩策略、上下文预算、提示词在同级的「场景模型设置」里。",
+    "scene_settings_title": "场景模型的运行策略",
+    "scene_settings_desc": "选完模型之后的那些决定：什么时候自动压缩、上下文满了怎么办、提示词怎么写。",
+    "scene_settings_hint": "压缩、上下文预算、工具裁剪与提示词都在「场景模型设置」里。",
+    "prompts_title": "场景提示词",
+    "prompts_desc": "每条提示词只在该场景调用模型时使用；留空则用内置默认值。"
   },
   "mcp": {
     "requires_workspace": "依赖工作区",
@@ -1282,7 +1371,7 @@
       "env": "环境变量",
       "env_desc": "启动命令时注入的环境变量，常用于 API Key 等凭据。",
       "sandbox_active": "受限沙盒已生效：本地服务器以低完整性进程运行，只能写数据目录与工作区，其他位置（包括它自己的安装/数据目录）一律只读。需要写自身数据目录时，填在下方「沙盒可写目录」里，重启应用后生效。",
-      "sandbox_pending": "受限沙盒已开启，重启应用后本地服务器将在低完整性进程内运行：只有数据目录与工作区可写，其余位置只读。",
+      "sandbox_pending": "沙盒配置已保存；本地服务器将在重启后继承系统文件写入限制。",
       "sandbox_off": "本地服务器以普通权限在本机运行，可读写用户目录。开启受限沙盒后，它只能写数据目录与工作区。",
       "sandbox_container": "容器部署：本地服务器只能写挂载为可写的目录（数据目录与工作区），其余目录只读。",
       "sandbox_dirs": "沙盒可写目录",
@@ -1295,7 +1384,8 @@
       "needs_approval": "需要用户审核",
       "collapse": "收起",
       "expand": "展开",
-      "default_name": "MCP 服务器"
+      "default_name": "MCP 服务器",
+      "sandbox_linux": "受限沙盒已生效：本地服务器继承文件内容写入限制。自己的数据目录需要写入时，请在下方声明可写目录，重启后生效。部分文件元数据操作、读取和网络仍可用。"
     },
     "entry_n": "条目 {{n}}",
     "entry_name_ph": "（可选）条目名称",
@@ -1965,18 +2055,18 @@
     "web_listen_copied": "已复制反向代理目标",
     "web_listen_copy_failed": "复制失败，请手动选中地址",
     "sandbox_title": "受限沙盒",
-    "sandbox_desc": "限制后端进程只能写入工作区与数据目录，其余位置一律只读。由 Windows 内核强制执行，重启应用后生效。",
+    "sandbox_desc": "限制后端及本地工具的文件写入，重启后生效。Linux 保护文件内容写入，部分元数据操作仍可用；读取和网络访问保持开放。",
     "sandbox_switch": "启用受限沙盒",
     "sandbox_switch_hint": "开启后，agent 在工作区与数据目录之外的写入会被操作系统直接拒绝；工作区读写不受影响。",
     "sandbox_measured": "边界实测",
-    "sandbox_measured_desc": "后端启动时向工作区外写探针文件得出的结论，与上面的开关分开陈述。",
+    "sandbox_measured_desc": "结合系统机制与启动检查报告文件保护状态；资源限额单独显示。",
     "sandbox_badge_enforced": "已生效",
     "sandbox_badge_not_enforced": "未生效",
     "sandbox_badge_unknown": "无法判定",
     "sandbox_restart_pending": "开关已保存，重启应用后生效。",
     "sandbox_restart_now": "立即重启",
     "sandbox_extra_dirs": "额外可写目录",
-    "sandbox_extra_dirs_desc": "给技能调用的外部工具目录等声明沙盒例外，一行一个绝对路径；受限沙盒下这些目录可写。盘符根目录、系统目录、用户家目录会被拒绝。",
+    "sandbox_extra_dirs_desc": "声明额外可写目录，一行一个已存在的绝对路径，重启后生效。系统根、整盘及用户家目录根会被拒绝。",
     "sandbox_extra_dirs_placeholder": "D:\\tools\\data",
     "sandbox_extra_dirs_save": "保存目录",
     "sandbox_extra_dirs_saved": "已保存，重启应用后生效",
@@ -2010,7 +2100,11 @@
     },
     "progress_mb": "{{loaded}} / {{total}} MB · {{percent}}%",
     "progress_percent": "{{percent}}%",
-    "delete_backup": "删除此备份"
+    "delete_backup": "删除此备份",
+    "sandbox_resource_values": "内存：{{memory}}；进程/线程：{{tasks}}；CPU 核数：{{cpus}}。",
+    "sandbox_resource_unlimited": "不限",
+    "sandbox_resource_unavailable": "未能确认资源限额已生效；文件保护状态单独显示。",
+    "sandbox_resource_hint": "默认不限制内存和 CPU，只设置宽松的进程数量上限。Linux 的数量包括线程；可通过启动配置调整或关闭。"
   },
   "hotkeys": {
     "reset_all": "全部恢复默认",

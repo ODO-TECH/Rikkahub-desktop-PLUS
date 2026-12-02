@@ -121,6 +121,7 @@
       "failed": "压缩失败"
     },
     "engine_status": {
+      "planning": "百万鬼夜行正在规划…",
       "compacting": "正在压缩上下文",
       "compacting_auto": "上下文接近上限，正在自动压缩…",
       "compacting_progress": "正在压缩上下文（{{current}}/{{total}}）",

@@ -17,7 +17,24 @@ export interface SandboxStatusDto {
   insideWritable: boolean;
   probePath: string;
   probeError: string;
-  mechanism: "windows_integrity" | "container_mounts" | "none";
+  mechanism: "windows_integrity" | "linux_landlock" | "container_mounts" | "none";
+  configurable?: boolean;
+  filesystem?: {
+    scope: "integrity_write" | "content_write" | "mounts" | "none";
+    landlockAbi: number | null;
+    metadataProtected: boolean;
+  };
+  syscalls?: { filtered: boolean | null; noNewPrivileges: boolean | null };
+  resources?: {
+    mechanism: "job_object" | "cgroup_v2" | "none";
+    state: "enforced" | "unlimited" | "unavailable" | "unknown";
+    memoryBytes: number | null;
+    processLimit: number | null;
+    countsThreads: boolean;
+    cpus: number | null;
+    detail: string;
+  };
+  network?: "not_configured";
   rwMounts: string[];
   notes: string[];
   checkedAt: number;

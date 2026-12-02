@@ -10,6 +10,7 @@ import { jsonBody, textBody } from "../model-providers";
 import { addLog } from "../api/logs";
 import { resolveSearchDepth } from "./service-depth";
 import { requireServiceEndpoint } from "./service-endpoints";
+import { runCustomJsFunction as runCustomJsScript } from "./custom-js-runtime";
 
 export function buildSearchContext() {
   if (!state.settings.enableWebSearch) return "";
@@ -66,51 +67,11 @@ async function parseJsonResponse(response: Response) {
   }
 }
 
-async function customJsHttpRequest(
-  url: string,
-  method = "GET",
-  headersValue: unknown = {},
-  bodyValue: unknown = null,
-) {
-  const headers = isRecord(headersValue) ? Object.fromEntries(Object.entries(headersValue).map(([key, value]) => [key, String(value)])) : {};
-  const body = bodyValue == null || String(method).toUpperCase() === "GET" || String(method).toUpperCase() === "HEAD"
-    ? undefined
-    : (typeof bodyValue === "string" ? bodyValue : JSON.stringify(bodyValue));
-  const response = await fetchWithTimeout(url, {
-    method: String(method || "GET").toUpperCase(),
-    headers,
-    body,
-  });
-  const text = await response.text();
-  return {
-    status: response.status,
-    ok: response.ok,
-    statusText: response.statusText,
-    url: response.url,
-    body: text,
-  };
-}
-
+// custom_js 的执行器搬进 Worker(见 ./custom-js-runtime.ts):脚本里的 fetch 必须是
+// **同步**的才能跑安卓版写的脚本,而主线程一旦同步等待就会冻住整个服务。这里只留一个
+// 转发入口,具体实现与超时/清理都在 runtime 里。
 async function runCustomJsFunction(script: string, invocation: string, args: JsonValue[]) {
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const userFetch = async (targetUrl: string, options: Record<string, JsonValue> = {}) => {
-    const response = await customJsHttpRequest(
-      targetUrl,
-      String(options.method ?? "GET"),
-      options.headers,
-      options.body,
-    );
-    return {
-      status: response.status,
-      ok: response.ok,
-      statusText: response.statusText,
-      url: response.url,
-      text: async () => response.body,
-      json: async () => JSON.parse(response.body),
-    };
-  };
-  const fn = new AsyncFunction("fetch", "args", `"use strict";\n${script}\nconst result = ${invocation}.apply(null, args);\nreturn await result;`);
-  return await fn(userFetch, args);
+  return await runCustomJsScript(script, invocation, args);
 }
 
 // === 搜索服务多 key 故障转移(PC 独占)===

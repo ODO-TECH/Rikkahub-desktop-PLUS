@@ -1,10 +1,11 @@
 import * as React from "react";
 
-import { Check, ChevronDown, Heart, LoaderCircle } from "lucide-react";
+import { Check, ChevronDown, Heart, LoaderCircle, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useCurrentAssistant } from "~/hooks/use-current-assistant";
+import { useComposerMode } from "~/hooks/use-composer-mode";
 import { ReasoningSubmenu, useCurrentReasoningLabel } from "~/components/input/reasoning-picker";
 import { usePaneContainer } from "~/components/workspace/pane-container-context";
 import { CHAT_CONTAINER } from "~/stores/container-tabs-store";
@@ -19,6 +20,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -31,6 +33,7 @@ import {
 // 高度收敛,弹层溢出 bug 就此消除。收藏组置顶(参考项目无此功能,保留我们的)。
 
 export interface ModelListProps {
+  conversationId?: string | null;
   disabled?: boolean;
   className?: string;
   onChanged?: (model: ProviderModel) => void;
@@ -110,9 +113,10 @@ function ModelMenuItem({
   );
 }
 
-export function ModelListImpl({ disabled = false, className, onChanged }: ModelListProps) {
+export function ModelListImpl({ disabled = false, className, onChanged, conversationId }: ModelListProps) {
   const { t } = useTranslation("input");
   const { settings, currentAssistant } = useCurrentAssistant();
+  const { mode, workspace } = useComposerMode(conversationId);
   // 模型胶囊尾缀展示当前思考强度(参考项目形态);菜单末尾是思考强度子菜单。
   const reasoningLabel = useCurrentReasoningLabel();
 
@@ -176,19 +180,26 @@ export function ModelListImpl({ disabled = false, className, onChanged }: ModelL
     [sections, currentModelId],
   );
 
-  const currentModelLabel = currentModel
+  const showOrchestrator = workspace && mode === "agent";
+  const config = settings?.orchestrator;
+  const targetExists = (id: string) => allModels.some(model => model.id === id || model.modelId === id);
+  const orchestratorReady = Boolean(config?.enabled && config.plannerModelId && targetExists(config.plannerModelId)
+    && (!config.executorModelId || targetExists(config.executorModelId)));
+  const orchestratorSelected = showOrchestrator && orchestratorReady && currentAssistant?.agentModelPreset === "orchestrator";
+  const currentModelLabel = orchestratorSelected ? t("model_list.orchestrator") : currentModel
     ? getModelDisplayName(currentModel.displayName, currentModel.modelId)
     : t("model_list.select_model");
 
   const handleSelectModel = React.useCallback(
     async (model: ProviderModel) => {
-      if (disabled || !currentAssistant || model.id === currentModelId) return;
+      if (disabled || !currentAssistant || (model.id === currentModelId && currentAssistant.agentModelPreset !== "orchestrator")) return;
 
       setUpdatingModelId(model.id);
       try {
         await api.post<{ status: string }>("settings/assistant/model", {
           assistantId: currentAssistant.id,
           modelId: model.id,
+          agentModelPreset: "model",
         });
         await refreshSettingsStore();
         onChanged?.(model);
@@ -202,6 +213,17 @@ export function ModelListImpl({ disabled = false, className, onChanged }: ModelL
     },
     [currentAssistant, currentModelId, disabled, onChanged, t],
   );
+
+  const handleSelectOrchestrator = async () => {
+    if (disabled || !showOrchestrator || !orchestratorReady || !currentAssistant || orchestratorSelected) return;
+    setUpdatingModelId("orchestrator");
+    try {
+      await api.post("settings/assistant/model", {assistantId:currentAssistant.id,agentModelPreset:"orchestrator"});
+      await refreshSettingsStore();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("model_list.switch_model_failed"));
+    } finally { setUpdatingModelId(null); }
+  };
 
   const handleToggleFavorite = React.useCallback(
     async (model: ProviderModel) => {
@@ -233,7 +255,7 @@ export function ModelListImpl({ disabled = false, className, onChanged }: ModelL
       <ModelMenuItem
         key={model.id}
         model={model}
-        selected={model.id === currentModelId}
+        selected={!orchestratorSelected && model.id === currentModelId}
         updating={model.id === updatingModelId}
         favorite={favoriteModelIdSet.has(model.id)}
         disabled={disabled || updatingModelId !== null}
@@ -258,17 +280,19 @@ export function ModelListImpl({ disabled = false, className, onChanged }: ModelL
             className,
           )}
           disabled={disabled || !currentAssistant}
+          aria-label={t("model_list.select_model")}
+          data-model-preset={orchestratorSelected ? "orchestrator" : "model"}
         >
-          <AIIcon
+          {orchestratorSelected ? <Workflow className="size-4 shrink-0" /> : <AIIcon
             name={currentModel?.modelId ?? "auto"}
             size={16}
             className="bg-transparent"
             imageClassName="h-full w-full"
-          />
+          />}
           <span className="min-w-0 flex-1 truncate text-left @max-sm/composer:hidden">
             {currentModelLabel}
           </span>
-          {reasoningLabel ? (
+          {reasoningLabel && !orchestratorSelected ? (
             <span className="shrink-0 font-normal text-[var(--ds-text-tertiary)] @max-2xl/composer:hidden">
               {reasoningLabel}
             </span>
@@ -278,6 +302,17 @@ export function ModelListImpl({ disabled = false, className, onChanged }: ModelL
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="end" className="min-w-[200px]">
+        {showOrchestrator ? <>
+          <DropdownMenuItem data-active={orchestratorSelected || undefined}
+            disabled={!orchestratorReady || disabled || updatingModelId !== null}
+            onSelect={() => void handleSelectOrchestrator()}>
+            <CheckSlot active={orchestratorSelected} />
+            <Workflow className="size-4" />
+            <span>{t("model_list.orchestrator")}</span>
+            {!orchestratorReady ? <span className="text-xs text-muted-foreground">{t("model_list.orchestrator_configure")}</span> : null}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </> : null}
         {sections.length === 0 ? (
           <div className="px-[10px] py-2 text-compact text-[var(--ds-text-tertiary)]">
             {t("model_list.empty")}
@@ -297,8 +332,8 @@ export function ModelListImpl({ disabled = false, className, onChanged }: ModelL
             ) : null}
             {sections.map((section) => (
               <DropdownMenuSub key={section.providerId}>
-                <DropdownMenuSubTrigger data-active={section.providerId === currentProviderId || undefined}>
-                  <CheckSlot active={section.providerId === currentProviderId} />
+                <DropdownMenuSubTrigger data-active={!orchestratorSelected && section.providerId === currentProviderId || undefined}>
+                  <CheckSlot active={!orchestratorSelected && section.providerId === currentProviderId} />
                   <span className="min-w-0 flex-1 truncate">{section.providerName}</span>
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="min-w-[240px] max-w-[420px]">
@@ -308,7 +343,7 @@ export function ModelListImpl({ disabled = false, className, onChanged }: ModelL
             ))}
           </>
         )}
-        <ReasoningSubmenu disabled={disabled} />
+        {!orchestratorSelected ? <ReasoningSubmenu disabled={disabled} /> : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

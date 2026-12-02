@@ -27,7 +27,7 @@ export function EngineStatusBar({ conversationId }: { conversationId: string | n
   // 耗时计时的生效相:压缩(长任务)+ 域4-1 审批等待(用户离席回来要看等了多久)。
   // 重试相是短暂交替态,计时无意义。hook 须在条件返回之前调用。
   const elapsed = useElapsedSeconds(
-    status?.phase === "compacting" || status?.phase === "awaiting_approval"
+    status?.phase === "compacting" || status?.phase === "awaiting_approval" || status?.phase === "planning"
       ? status.startedAt
       : undefined,
   );
@@ -54,7 +54,9 @@ export function EngineStatusBar({ conversationId }: { conversationId: string | n
   if (!status) return null;
 
   const text =
-    status.phase === "retrying"
+    status.phase === "planning"
+      ? t("conversations.engine_status.planning")
+      : status.phase === "retrying"
       ? t("conversations.engine_status.retrying", {
           attempt: status.attempt ?? 1,
           max: status.maxAttempts ?? 1,
@@ -87,7 +89,7 @@ export function EngineStatusBar({ conversationId }: { conversationId: string | n
   // 压缩相用折叠图标+文字呼吸(pulse),重试相保留 spinner(旋转更贴"重试中"语义)。
   return (
     <div className="mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 px-4 text-muted-foreground text-xs">
-      {status.phase === "retrying" ? (
+      {status.phase === "retrying" || status.phase === "planning" ? (
         <Loader2 className="size-3.5 shrink-0 animate-spin" />
       ) : status.phase === "awaiting_approval" ? (
         <ShieldAlert className="size-3.5 shrink-0 text-warning" />

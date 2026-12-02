@@ -31,13 +31,19 @@ const cargoLockVersion = cargoLockSource.match(/\[\[package\]\]\nname = "rikkahu
 // 它落后时会出现"应用里显示新版本、压缩包还是旧名字"的分裂。
 const alphaManifestVersion = (JSON.parse(readFileSync(join(root, "alpha-manifest.json"), "utf8")) as { version?: string }).version;
 const alphaManifest = readFileSync(join(root, "alpha-manifest.json"), "utf8");
-const alphaReleaseDirectory = alphaManifest.match(/"releaseDirectory": "\.\.\/release-([^"]+)"/)?.[1];
-const alphaManifestNote = alphaManifest.match(/"note": "Independent source tree for RikkaHub Desktop PLUS ([^"]+)/)?.[1];
+const manifest = JSON.parse(alphaManifest) as { codename?: string; releaseDirectory?: string };
+const isReimu = manifest.codename === "reimu";
+const alphaReleaseDirectory = isReimu
+  ? (manifest.releaseDirectory === "../reimu-artifacts" ? alphaManifestVersion : undefined)
+  : alphaManifest.match(/"releaseDirectory": "\.\.\/release-([^"]+)"/)?.[1];
+const alphaManifestNote = isReimu
+  ? alphaManifest.match(/"note": "Independent Reimu sandbox development based on ([^"]+)/)?.[1]
+  : alphaManifest.match(/"note": "Independent source tree for RikkaHub Desktop PLUS ([^"]+)/)?.[1];
 
 const readmeSource = readFileSync(join(root, "README.md"), "utf8");
 const readmeBadgeVersion = readmeSource.match(/badge\/version-([^"\s/]+)-2f81f7/)?.[1];
-const readmeVersion = readmeSource.match(/^本目录版本为 ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/m)?.[1];
-const readmeReleaseVersion = readmeSource.match(/^> \*\*([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?) 版本\*\*/m)?.[1];
+const readmeVersion = readmeSource.match(/^当前版本 \*\*([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\*\*/m)?.[1];
+const readmeReleaseVersion = readmeSource.match(/^Current release: ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?),/m)?.[1];
 
 const alphaDocSource = readFileSync(join(root, "ALPHA.md"), "utf8");
 const alphaDocVersion = alphaDocSource.match(/^# RikkaHub Desktop PLUS ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/m)?.[1];
@@ -61,7 +67,7 @@ const versions: Record<string, string | undefined> = {
 // 全部取 `rikkahub-desktop-plus:<tag>`，每个出现位置都要与 APP_VERSION 一致。
 for (const rel of ["docker-compose.yml", "docs/DOCKER.md", "README.md"]) {
   const source = readFileSync(join(root, rel), "utf8");
-  const matches = [...source.matchAll(/rikkahub-desktop-plus:([0-9][0-9A-Za-z.+-]*)/g)];
+  const matches = [...source.matchAll(/rikkahub-(?:desktop-plus|reimu):([0-9][0-9A-Za-z.+-]*)/g)];
   if (matches.length === 0) {
     versions[`${rel} (image tag)`] = undefined;
     continue;

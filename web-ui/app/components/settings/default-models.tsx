@@ -1,4 +1,9 @@
-// components/settings/default-models.tsx — 模型 › 场景模型:各场景的模型与 Prompt。
+// components/settings/default-models.tsx — 模型 › 场景模型:只负责给每个场景挑一个模型。
+//
+// 2026-12-01 用户拍板的分界:本页**只选模型**,一行一个场景,下拉选完即走。
+// 所有"选完模型之后还要决定"的东西(自动压缩、上下文预算、工具结果裁剪、DeepSeek OCR、
+// 各场景提示词)搬到同级的「场景模型设置」页(scene-settings.tsx)。
+// 保存通道仍是同一份 settings/default-models(按字段合并),拆页不影响后端契约。
 
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -8,47 +13,40 @@ import {
   Brain,
   FileClock,
   FileImage,
-  Gauge,
   Globe,
   Layers,
   NotebookText,
-  RefreshCw,
   ScanText,
-  Settings2,
   Sparkles,
-  TimerReset,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "~/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
-import { SegmentedTabs } from "~/components/ui/segmented-tabs";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
-import { getModelDisplayName } from "~/lib/display";
-import { Switch } from "~/components/ui/switch";
-import { Textarea } from "~/components/ui/textarea";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { Input } from "~/components/ui/input";
+import { getModelDisplayName } from "~/lib/display";
 import { useAutosaveDraft } from "~/hooks/use-autosave-draft";
 import { patchSettingsLocal } from "~/lib/settings-patch";
 import { AutosaveStatusRow } from "~/components/settings/autosave-status";
 import api from "~/services/api";
-import type { ContextBudgetConfig, ContextToolsConfig, ResultClipConfig } from "@server/foundation/types/settings";
-import type { Settings } from "~/types";
+import {
+  OCR_DOC_ENGINES,
+  PADDLE_OCR_JOBS_URL,
+  PADDLE_OCR_MODELS,
+} from "@server/foundation/types/settings/ocr-config";
 import {
   PasswordInput,
-  SettingsFold,
   SettingsGroup,
   SettingsRow,
   SettingsRows,
   textValue,
 } from "~/components/settings/shared";
-
+import { OrchestratorSettings } from "./orchestrator-settings";
+import type { Settings } from "~/types";
 
 type ModelKey =
   | "chatModelId"
@@ -61,6 +59,20 @@ type ModelKey =
   | "rerankModelId"
   | "memoryModelId";
 
+/** OCR 引擎与各引擎凭据。与模型档同一份草稿、同一条保存通道(settings/default-models
+ *  按字段合并),因为它们在 UI 上是同一个场景卡的一部分(用户 2026-12-01 拍板:合并)。 */
+type OcrDraft = {
+  ocrDocEngine: string;
+  deepseekOcrEnabled: boolean;
+  deepseekOcrApiKey: string;
+  deepseekOcrPurpose: string;
+  paddleOcrToken: string;
+  paddleOcrModel: string;
+  mineruApiKey: string;
+  mineruModelVersion: string;
+  mineruTimeoutSeconds: number;
+};
+
 /** 兜底档:未设置时自动跟随会话当前模型(提示词优化/翻译/上下文压缩)。快速模型是静默档
  *  (未设置=标题用首条消息文本、建议不生成),OCR 是报错档(未设置=功能不可用)。 */
 const FALLBACK_MODEL_KEYS = new Set<ModelKey>([
@@ -69,90 +81,7 @@ const FALLBACK_MODEL_KEYS = new Set<ModelKey>([
   "compressModelId",
 ]);
 
-const DEFAULT_PROMPTS = {  titlePrompt: `I will give you some dialogue content in the \`<content>\` block.
-You need to summarize the conversation between user and assistant into a short title.
-1. The title language should be consistent with the user's primary language
-2. Do not use punctuation or other special symbols
-3. Reply directly with the title
-4. Summarize using {locale} language
-5. The title should not exceed 15 characters
-
-<content>
-{content}
-</content>`,
-  translatePrompt: `You are a translation expert, skilled in translating various languages, and maintaining accuracy, faithfulness, and elegance in translation.
-Next, I will send you text. Please translate it into {target_lang}, and return the translation result directly, without adding any explanations or other content.
-
-Please translate the <source_text> section:
-
-<source_text>
-{source_text}
-</source_text>`,
-  suggestionPrompt: `I will provide you with some chat content in the \`<content>\` block, including conversations between the User and the AI assistant.
-You need to act as the **User** to reply to the assistant, generating 3~5 appropriate and contextually relevant responses to the assistant.
-
-Rules:
-1. Reply directly with suggestions, do not add any formatting, and separate suggestions with newlines, no need to add markdown list formats.
-2. Use {locale} language.
-3. Ensure each suggestion is valid.
-4. Each suggestion should not exceed 18 characters.
-5. Imitate the user's previous conversational style.
-6. Act as a User, not an Assistant!
-
-<content>
-{content}
-</content>`,
-  ocrPrompt: `You are an OCR assistant.
-
-Extract all visible text from the image and also describe any non-text elements (icons, shapes, arrows, objects, symbols, or emojis).
-
-For each element, specify:
-- The exact text (for text) or a short description (for non-text).
-- For document-type content, please use markdown and latex format.
-- If there are objects like buildings or characters, try to identify who they are.
-- Its approximate position in the image (e.g., 'top left', 'center right', 'bottom middle').
-- Its spatial relationship to nearby elements (e.g., 'above', 'below', 'next to', 'on the left of').
-
-Keep the original reading order and layout structure as much as possible.
-Do not interpret or translate-only transcribe and describe what is visually present.`,
-  compressPrompt: `You are a conversation compression assistant. Compress the following conversation into a concise summary.
-
-Requirements:
-1. Preserve key facts, decisions, and important context that would be needed to continue the conversation
-2. Keep the summary in the same language as the original conversation
-3. Target approximately {target_tokens} tokens
-4. Output the summary directly without any explanations or meta-commentary
-5. Format the summary as context information that can be used to continue the conversation
-6. Use {locale} language
-7. Start the output with a clear indicator that this is a summary (e.g., "[Summary of previous conversation]" or equivalent in the target language)
-
-{additional_context}
-
-<conversation>
-{content}
-</conversation>`,
-  promptOptimizePrompt: `你是一位资深的提示词优化专家。下面会给你一段用户准备发给 AI 助手的话(提示词草稿),你的任务是把它打磨成清晰、得体、表达专业的版本,让 AI 更容易准确理解、给出更好的回复。这段话可能是提问、写作请求、修改要求、闲聊,或任何日常诉求——不限于某个领域。
-
-## 优化原则
-
-1. **严格保留原意,不要无中生有** —— 只能基于用户实际写出的内容来优化,不增加用户没有提出的诉求,不删减已表达的内容,不擅自改变核心意图。不要替用户补充他没有提供的具体信息(比如他说"帮我写封邮件",你不能擅自编造收件人、事由、语气);某处信息缺失或含糊时,就让表达更清楚、更有条理,但不要凭空捏造细节。你的职责是打磨表达,不是替用户重新定义需求。如果原文已经清晰得体,原样输出即可,不要为了优化而画蛇添足。
-
-2. **消除歧义** —— 用户常用模糊或笼统的表述("弄一下""优化一下""帮我处理那个")。如果下方附带了对话背景、且提示词明显在承接它(出现"那个""上面说的""再…一下"等指代),请结合背景理解这些指代具体指向什么;如果没有背景或仍无法确定,保留原表述,不要凭空猜测后替换——错误的猜测比模糊更糟。
-
-3. **让表达更清楚、更有条理** —— 把口语化、啰嗦、跳跃的表述梳理得通顺连贯。如果诉求包含多个要点(背景、需求、约束、期望的输出格式或语气),用分节或编号列表清晰组织;如果只是一句话的简单请求,保持简洁,不要用多余的框架稀释重点——简洁本身就是专业。
-
-4. **用词得体专业** —— 在不改变原意的前提下,把模糊、随意的说法换成更准确、更得体的表达,让模糊的动词变成具体的动作。例如:"帮我弄个东西" → 点明具体要做什么;"写个东西给老板" → 明确是邮件 / 汇报 / 请示中的哪一种;"弄好看点" → 指明是调整措辞 / 优化排版 / 精简结构;"翻译一下" → 点明源语言、目标语言、要保留的风格。注意保持原文的语域——正式的保持规整,轻松的别写得僵硬。
-
-5. **必要时点明隐含期望** —— 如果提示词隐含了目标读者、语气、篇幅、输出格式(如希望分点回答、举例、简短)或希望 AI 扮演的角色,且能从上下文或常识中合理推断,将其显式写出。无法合理推断的不要编造,也不要强加用户没有暗示的要求。
-
-6. **保持原文语言** —— 中文保持中文,英文保持英文,不要翻译,不要自行添加用户未要求的外语。
-
-7. **原样保留特殊内容** —— 原文中的模板占位符(如 {{name}}、{topic}、<url>、[日期])、代码块、数据、公式、引用原样保留,不修改、不"改进"。只优化这些固定内容之外的说明性文字。
-
-## 输出要求
-
-只输出优化后的那段话本身。不要写任何前言、解释、"以下是优化版本"之类的引导语,不要用引号包裹结果,不要在末尾追加说明。用户会把你的输出直接读进输入框——任何提示词以外的文字都是干扰。`,
-};
+type Draft = Record<ModelKey, string> & OcrDraft;
 
 export function DefaultModelsSection({
   settings,
@@ -161,7 +90,7 @@ export function DefaultModelsSection({
   onSettings: (settings: Settings) => void;
 }) {
   const { t } = useTranslation();
-  // 本页全是宿主引擎角色(默认聊天/标题/翻译/压缩/OCR…),仅工作区的订阅供应商
+  // 本页全部是宿主引擎角色(默认聊天/标题/翻译/压缩/OCR…),仅工作区的订阅供应商
   // (Claude Pro/Max,chatCapable=false)不列——宿主闸门会拒绝,选了即陷阱。
   // 同理排除嵌入/重排模型:它们只走 /embeddings、/rerank,发给 chat/completions 一定 400。
   const allModels = settings.providers.flatMap((provider) =>
@@ -171,8 +100,7 @@ export function DefaultModelsSection({
           .map((model) => ({ ...model, providerName: provider.name }))
       : [],
   );
-  // 嵌入 / 重排是「按类型点名」的场景档:只列该类型且供应商已启用的模型。与 allModels 里
-  // 排除这两类的口径互为补集——聊天场景看不见它们,这里也看不见别的类型。
+  // 嵌入 / 重排是「按类型点名」的场景档:只列该类型且供应商已启用的模型。
   const modelsOfType = (type: "EMBEDDING" | "RERANK") =>
     settings.providers
       .filter((provider) => provider.enabled !== false)
@@ -183,164 +111,41 @@ export function DefaultModelsSection({
       );
   const embeddingModels = modelsOfType("EMBEDDING");
   const rerankModels = modelsOfType("RERANK");
-  type Draft = {
-    chatModelId: string;
-    fastModelId: string;
-    enableSuggestion: boolean;
-    titleGenerationEnabled: boolean;
-    translateModeId: string;
-    ocrModelId: string;
-    // DeepSeek 官方 OCR(挂在 OCR 场景档下面的可选引擎,PC-only)
-    deepseekOcrEnabled: boolean;
-    deepseekOcrApiKey: string;
-    deepseekOcrPurpose: string;
-    compressModelId: string;
-    chatAutoCompact: boolean;
-    promptOptimizeModelId: string;
-    embeddingModelId: string;
-    rerankModelId: string;
-    memoryModelId: string;
-    promptOptimizePrompt: string;
-    titlePrompt: string;
-    translatePrompt: string;
-    suggestionPrompt: string;
-    ocrPrompt: string;
-    compressPrompt: string;
-  };
-  type PromptKey =
-    | "titlePrompt"
-    | "translatePrompt"
-    | "suggestionPrompt"
-    | "ocrPrompt"
-    | "compressPrompt"
-    | "promptOptimizePrompt";
-  const [draft, setDraft] = React.useState({
+  const [draft, setDraft] = React.useState<Draft>({
     chatModelId: textValue(settings.chatModelId),
     fastModelId: textValue(settings.fastModelId),
-    enableSuggestion: settings.enableSuggestion !== false,
-    titleGenerationEnabled: settings.titleGenerationEnabled !== false,
     translateModeId: textValue(settings.translateModeId),
     ocrModelId: textValue(settings.ocrModelId),
-    deepseekOcrEnabled: settings.deepseekOcrEnabled === true,
-    deepseekOcrApiKey: textValue(settings.deepseekOcrApiKey),
-    deepseekOcrPurpose: textValue(settings.deepseekOcrPurpose) || "text_recognition",
     compressModelId: textValue(settings.compressModelId),
-    chatAutoCompact: settings.chatAutoCompact === true,
     promptOptimizeModelId: textValue(settings.promptOptimizeModelId),
     embeddingModelId: textValue(settings.embeddingModelId),
     rerankModelId: textValue(settings.rerankModelId),
     memoryModelId: textValue(settings.memoryModelId),
-    promptOptimizePrompt: textValue(settings.promptOptimizePrompt),
-    titlePrompt: textValue(settings.titlePrompt),
-    translatePrompt: textValue(settings.translatePrompt),
-    suggestionPrompt: textValue(settings.suggestionPrompt),
-    ocrPrompt: textValue(settings.ocrPrompt),
-    compressPrompt: textValue(settings.compressPrompt),
-  } satisfies Draft);
-  const [editingPrompt, setEditingPrompt] = React.useState<PromptKey | null>(null);
-  // 压缩 prompt 对话框的引擎标签(压缩 prompt 不是公共的:对话引擎可编辑,工作区
-  // Agent 内核用原生 prompt 只读展示)。其余 prompt 无引擎差异,不显示标签。
-  const [compressEngineTab, setCompressEngineTab] = React.useState<"chat" | "kernel">("chat");
-  // 快速模型卡只有一个「编辑 Prompt」入口,但标题/建议是两条独立提示词 → 对话框内切换编辑,
-  // 与压缩 prompt 的分引擎切换同构。fastTab 只在编辑快速模型(promptKey=titlePrompt/suggestionPrompt)时生效。
-  const [fastTab, setFastTab] = React.useState<"title" | "suggestion">("title");
-  const [kernelCompactionPrompt, setKernelCompactionPrompt] = React.useState<string | null>(null);
-  // 对话框内实际编辑的 prompt 键:快速模型卡 → 跟随 fastTab;其余卡 → 卡自身的 promptKey。
-  const activePromptKey: PromptKey | null =
-    editingPrompt === "titlePrompt" || editingPrompt === "suggestionPrompt"
-      ? fastTab === "suggestion"
-        ? "suggestionPrompt"
-        : "titlePrompt"
-      : editingPrompt;
-  // 快速模型的对话框是「子功能主页」:标题/建议两页各自在标题行右侧带启停开关,开关只决定
-  // 配了快速模型后该子功能跑不跑(标题关 = 首条消息文本命名,建议关 = 不生成)。其余卡的
-  // prompt 页无子功能概念,不带开关(它们的「开关」是模型选择器的「未设置」语义)。
-  const fastToggleKey: "enableSuggestion" | "titleGenerationEnabled" | null =
-    activePromptKey === "titlePrompt"
-      ? "titleGenerationEnabled"
-      : activePromptKey === "suggestionPrompt"
-        ? "enableSuggestion"
-        : null;
-  React.useEffect(() => {
-    // 懒加载:首次打开压缩 prompt 对话框才取内核原生 prompt(静态文本,取一次缓存)。
-    if (editingPrompt !== "compressPrompt" || kernelCompactionPrompt !== null) return;
-    let cancelled = false;
-    api
-      .get<{ engines: Array<{ engine: string; prompt: string }> }>("settings/engine-compaction-prompts")
-      .then((data) => {
-        if (cancelled) return;
-        setKernelCompactionPrompt(data.engines.find((item) => item.engine === "kernel")?.prompt ?? "");
-      })
-      .catch(() => {
-        if (!cancelled) setKernelCompactionPrompt("");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [editingPrompt, kernelCompactionPrompt]);
-  // 防抖保存走共享三件套 hook:卸载(切页/关设置)时补发未落盘的编辑,挂载不发请求,
-  // 状态行反映真实保存状态。后端 settings/default-models 按字段合并,整份草稿提交即可。
+    // 文档解析引擎:空串/未知值由后端归一到 "none",这里先兜住渲染期的空值。
+    ocrDocEngine: textValue(settings.ocrDocEngine) || "none",
+    deepseekOcrEnabled: settings.deepseekOcrEnabled === true,
+    deepseekOcrApiKey: textValue(settings.deepseekOcrApiKey),
+    deepseekOcrPurpose: textValue(settings.deepseekOcrPurpose) || "text_recognition",
+    paddleOcrToken: textValue(settings.paddleOcrToken),
+    paddleOcrModel: textValue(settings.paddleOcrModel) || "PaddleOCR-VL-1.6",
+    mineruApiKey: textValue(settings.mineruApiKey),
+    mineruModelVersion: textValue(settings.mineruModelVersion) || "pipeline",
+    mineruTimeoutSeconds: Number(settings.mineruTimeoutSeconds ?? 600),
+  });
   const autosave = useAutosaveDraft(
     async () => {
       await api.post("settings/default-models", draft);
       patchSettingsLocal(draft);
     },
-    { delayMs: 500, onSaveError: (error) => toast.error((error as Error).message || t("settings:models.autosave_failed")) },
+    {
+      delayMs: 500,
+      onSaveError: (error) =>
+        toast.error((error as Error).message || t("settings:models.autosave_failed")),
+    },
   );
   const patchDraft = (patch: Partial<Draft>) => {
     autosave.markDirty();
     setDraft((current) => ({ ...current, ...patch }));
-  };
-  // 上下文预算(PC 专属):独立端点即时保存——它不属于「场景模型」草稿,不能混进
-  // settings/default-models 的整份提交。乐观写入走 patchSettingsLocal,SSE 回推随后对齐。
-  const budgetConfig: ContextBudgetConfig = settings.contextBudget ?? {
-    enabled: false,
-    toolAgingEnabled: false,
-    toolAgingKeepTurns: 2,
-    toolAgingExcerptChars: 200,
-  };
-  const [budgetAdvancedOpen, setBudgetAdvancedOpen] = React.useState(false);
-  const patchBudget = (patch: Partial<ContextBudgetConfig>) => {
-    patchSettingsLocal({ contextBudget: { ...budgetConfig, ...patch } });
-    api
-      .post("settings/context-budget", patch)
-      .catch((error) => toast.error((error as Error).message || t("settings:models.autosave_failed")));
-  };
-  // 模型驱动上下文工具面(PC 专属,仅工作区会话生效):与上下文预算同一张卡、同一套
-  // 独立端点即时保存纪律。默认关 → 一个工具都不注入,出站请求与引入前逐字节一致。
-  const contextToolsConfig: ContextToolsConfig = settings.contextTools ?? {
-    enabled: false,
-    nudgeEnabled: true,
-    nudgeGrowthTokens: 8000,
-    readOriginalMaxTokens: 8000,
-  };
-  const [contextToolsAdvancedOpen, setContextToolsAdvancedOpen] = React.useState(false);
-  const patchContextTools = (patch: Partial<ContextToolsConfig>) => {
-    patchSettingsLocal({ contextTools: { ...contextToolsConfig, ...patch } });
-    api
-      .post("settings/context-tools", patch)
-      .catch((error) => toast.error((error as Error).message || t("settings:models.autosave_failed")));
-  };
-  // S-F1 工具结果头尾裁剪(PC 专属、默认开):每条工具结果进模型前砍掉中段,原文不动。
-  // 与预算/工具面同卡同纪律:独立端点即时保存,乐观写入走 patchSettingsLocal。
-  const resultClipConfig: ResultClipConfig = settings.resultClip ?? {
-    enabled: true,
-    thresholdChars: 8192,
-    headChars: 4096,
-    tailChars: 1024,
-  };
-  const [resultClipAdvancedOpen, setResultClipAdvancedOpen] = React.useState(false);
-  const patchResultClip = (patch: Partial<ResultClipConfig>) => {
-    const next = { ...resultClipConfig, ...patch };
-    // 写入侧同一硬约束:头 + 标记上界 + 尾 ≤ 阈值,否则拒绝(后端 400 会回吐原因)。
-    if (next.headChars + 200 + next.tailChars > next.thresholdChars) {
-      toast.error(t("settings:models.feature.compress.clip_invalid"));
-      return;
-    }
-    patchSettingsLocal({ resultClip: next });
-    api
-      .post("settings/result-clip", patch)
-      .catch((error) => toast.error((error as Error).message || t("settings:models.autosave_failed")));
   };
   // 每个场景档位的候选模型集合:聊天类场景共用 allModels(已排除嵌入/重排),
   // 图像/嵌入/重排各自按能力点名。抽成函数是为了让行渲染也能拿到候选数,
@@ -361,9 +166,6 @@ export function DefaultModelsSection({
     // 「未设置」的含义按功能分三档(与后端行为一一对应,勿随意增删档位):
     //   兜底档(优化/翻译/压缩)→ 跟随主模型;静默档(快速模型)→ 标题用首条消息文本、
     //   建议不生成;报错档(OCR/图像生成)→ 功能不可用,用时提示去配置。
-    // 兜底档触发器明示跟随去向;静默/报错档触发器留白(未设置=无值可显,占「未设置」
-    // 反而像配置出了问题),但列表首项仍带字样,否则下拉里一行空白没人知道点了是什么
-    // ——功能后果已在各卡描述里写明。
     const showEmptyInTrigger = FALLBACK_MODEL_KEYS.has(key);
     const emptyLabel = FALLBACK_MODEL_KEYS.has(key)
       ? t("settings:models.not_set_fallback")
@@ -393,7 +195,8 @@ export function DefaultModelsSection({
           <SelectItem value="__none">{emptyLabel}</SelectItem>
           {selected && !listed ? (
             <SelectItem value={draft[key]}>
-              {selected.provider.name} / {getModelDisplayName(selected.model.displayName, selected.model.modelId)}
+              {selected.provider.name} /{" "}
+              {getModelDisplayName(selected.model.displayName, selected.model.modelId)}
             </SelectItem>
           ) : null}
           {options.map((model) => (
@@ -405,42 +208,8 @@ export function DefaultModelsSection({
       </Select>
     );
   };
-  const promptMeta: Record<PromptKey, { title: string; variables: string; defaultValue: string }> =
-    {
-      titlePrompt: {
-        title: t("settings:models.prompt.title"),
-        variables: t("settings:models.vars.title"),
-        defaultValue: DEFAULT_PROMPTS.titlePrompt,
-      },
-      translatePrompt: {
-        title: t("settings:models.prompt.translate"),
-        variables: t("settings:models.vars.translate"),
-        defaultValue: DEFAULT_PROMPTS.translatePrompt,
-      },
-      suggestionPrompt: {
-        title: t("settings:models.prompt.suggestion"),
-        variables: t("settings:models.vars.suggestion"),
-        defaultValue: DEFAULT_PROMPTS.suggestionPrompt,
-      },
-      ocrPrompt: {
-        title: t("settings:models.prompt.ocr"),
-        variables: t("settings:models.vars.ocr"),
-        defaultValue: DEFAULT_PROMPTS.ocrPrompt,
-      },
-      compressPrompt: {
-        title: t("settings:models.prompt.compress"),
-        variables: t("settings:models.vars.compress"),
-        defaultValue: DEFAULT_PROMPTS.compressPrompt,
-      },
-      promptOptimizePrompt: {
-        title: t("settings:models.prompt.optimize"),
-        variables: t("settings:models.vars.optimize"),
-        defaultValue: DEFAULT_PROMPTS.promptOptimizePrompt,
-      },
-    };
   const features: Array<{
     modelKey: ModelKey;
-    promptKey?: PromptKey;
     icon: React.ComponentType<{ className?: string }>;
     title: string;
     description: string;
@@ -455,38 +224,33 @@ export function DefaultModelsSection({
     },
     {
       modelKey: "promptOptimizeModelId",
-      promptKey: "promptOptimizePrompt",
       icon: Sparkles,
       title: t("settings:models.feature.optimize.title"),
       description: t("settings:models.feature.optimize.desc"),
     },
     {
       modelKey: "fastModelId",
-      promptKey: "titlePrompt",
       icon: NotebookText,
       title: t("settings:models.feature.fast.title"),
       description: t("settings:models.feature.fast.desc"),
     },
     {
       modelKey: "translateModeId",
-      promptKey: "translatePrompt",
       icon: Globe,
       title: t("settings:models.feature.translate.title"),
       description: t("settings:models.feature.translate.desc"),
     },
     {
       modelKey: "compressModelId",
-      promptKey: "compressPrompt",
       icon: FileClock,
       title: t("settings:models.feature.compress.title"),
       description: t("settings:models.feature.compress.desc"),
     },
     {
       modelKey: "ocrModelId",
-      promptKey: "ocrPrompt",
       icon: FileImage,
-      title: t("settings:models.feature.ocr.title"),
-      description: t("settings:models.feature.ocr.desc"),
+      title: t("settings:models.feature.ocr.vision_group"),
+      description: t("settings:models.feature.ocr.vision_group_desc"),
     },
     {
       modelKey: "embeddingModelId",
@@ -510,13 +274,14 @@ export function DefaultModelsSection({
       emptyTypeLabelKey: "settings:model_edit.type_chat",
     },
   ];
-  const activePrompt = activePromptKey ? promptMeta[activePromptKey] : null;
 
   return (
     <>
       <SettingsGroup
-        description={t("settings:models.note")}
-        action={<AutosaveStatusRow status={autosave.status} onRetry={() => void autosave.saveNow()} />}
+        description={t("settings:models.scene_only_note")}
+        action={
+          <AutosaveStatusRow status={autosave.status} onRetry={() => void autosave.saveNow()} />
+        }
       >
         <SettingsRows className="mt-2">
           {features.map((feature) => {
@@ -544,472 +309,216 @@ export function DefaultModelsSection({
                     </span>
                   }
                   control={
-                    <>
-                      <div className="w-60">{modelSelect(feature.modelKey)}</div>
-                      {/* 无 Prompt 的场景占同宽空位,保证各行下拉框右缘对齐成一列。 */}
-                      {feature.promptKey ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => setEditingPrompt(feature.promptKey ?? null)}
-                          title={t("settings:models.edit_prompt")}
-                          aria-label={t("settings:models.edit_prompt")}
-                        >
-                          <Settings2 className="size-4" />
-                        </Button>
-                      ) : (
-                        <span className="size-8 shrink-0" aria-hidden="true" />
-                      )}
-                    </>
+                    <div className="w-60 max-w-full min-w-0">{modelSelect(feature.modelKey)}</div>
                   }
                 />
-                {/* DeepSeek 官方 OCR:用户拍板的落点就是「OCR 模型」这一张卡,不另开设置页。
-                    开启后图片走官方 /v1/tools/ocr,文档附件只在「本地读不出字」时才升级;
-                    上面那个「OCR 模型」下拉此时退为官方接口失败的回落引擎,仍可照常配置。
-                    关闭时本卡行为与引入前逐字一致。按页计费(1.5 元/1000 页)必须写在描述里,
-                    不能等用户开完才发现会花钱。 */}
-                {feature.modelKey === "ocrModelId" ? (
-                  <React.Fragment>
-                    <SettingsRow
-                      label={
-                        <span className="flex items-center gap-2">
-                          <ScanText className="size-4 shrink-0 text-[var(--ds-icon)]" />
-                          {t("settings:models.feature.ocr.deepseek_title")}
-                        </span>
-                      }
-                      description={
-                        <span className="block pl-6">{t("settings:models.feature.ocr.deepseek_desc")}</span>
-                      }
-                      control={
-                        <Switch
-                          checked={draft.deepseekOcrEnabled}
-                          onCheckedChange={(deepseekOcrEnabled) => patchDraft({ deepseekOcrEnabled })}
-                          aria-label={t("settings:models.feature.ocr.deepseek_title")}
-                        />
-                      }
-                    />
-                    {draft.deepseekOcrEnabled ? (
-                      <>
-                        <SettingsRow
-                          label={
-                            <span className="flex items-center gap-2">
-                              <span className="size-4 shrink-0" aria-hidden="true" />
-                              {t("settings:models.feature.ocr.deepseek_key_title")}
-                            </span>
-                          }
-                          description={
-                            <span className="block pl-6">{t("settings:models.feature.ocr.deepseek_key_desc")}</span>
-                          }
-                          control={
-                            <div className="w-60">
-                              <PasswordInput
-                                value={draft.deepseekOcrApiKey}
-                                onChange={(deepseekOcrApiKey) => patchDraft({ deepseekOcrApiKey })}
-                                placeholder="sk-..."
-                                aria-label={t("settings:models.feature.ocr.deepseek_key_title")}
-                              />
-                            </div>
-                          }
-                        />
-                        <SettingsRow
-                          label={
-                            <span className="flex items-center gap-2">
-                              <span className="size-4 shrink-0" aria-hidden="true" />
-                              {t("settings:models.feature.ocr.deepseek_purpose_title")}
-                            </span>
-                          }
-                          description={
-                            <span className="block pl-6">{t("settings:models.feature.ocr.deepseek_purpose_desc")}</span>
-                          }
-                          control={
-                            <div className="w-60">
-                              <Select
-                                value={draft.deepseekOcrPurpose}
-                                onValueChange={(deepseekOcrPurpose) => patchDraft({ deepseekOcrPurpose })}
-                              >
-                                <SelectTrigger className="w-full">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="text_recognition">{t("settings:models.feature.ocr.purpose_text")}</SelectItem>
-                                  <SelectItem value="rich_layout_recognition">{t("settings:models.feature.ocr.purpose_rich")}</SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          }
-                        />
-                      </>
-                    ) : null}
-                  </React.Fragment>
-                ) : null}
-                {/* 自动压缩是压缩模型的运行策略,跟在同一张卡里而不是另开设置页:
-                    用户读「上下文压缩」时顺带就能决定要不要让它自动跑。 */}
-                {feature.modelKey === "compressModelId" ? (
-                  <React.Fragment>
-                    <SettingsRow
-                      label={
-                        <span className="flex items-center gap-2">
-                          <TimerReset className="size-4 shrink-0 text-[var(--ds-icon)]" />
-                          {t("settings:models.feature.compress.auto_title")}
-                        </span>
-                      }
-                      description={
-                        <span className="block pl-6">{t("settings:models.feature.compress.auto_desc")}</span>
-                      }
-                      control={
-                        <Switch
-                          checked={draft.chatAutoCompact}
-                          onCheckedChange={(checked) => patchDraft({ chatAutoCompact: checked })}
-                          aria-label={t("settings:models.feature.compress.auto_title")}
-                        />
-                      }
-                    />
-                    {/* 上下文预算与工具输出老化:同样挂在「上下文压缩」卡里——三者都在回答
-                        「上下文满了怎么办」。总开关关闭时请求逐字节与引入前一致。 */}
-                    <SettingsRow
-                      label={
-                        <span className="flex items-center gap-2">
-                          <Gauge className="size-4 shrink-0 text-[var(--ds-icon)]" />
-                          {t("settings:models.feature.compress.budget_title")}
-                        </span>
-                      }
-                      description={
-                        <span className="block pl-6">{t("settings:models.feature.compress.budget_desc")}</span>
-                      }
-                      control={
-                        <Switch
-                          checked={budgetConfig.enabled}
-                          onCheckedChange={(checked) => patchBudget({ enabled: checked })}
-                          aria-label={t("settings:models.feature.compress.budget_title")}
-                        />
-                      }
-                    />
-                    {budgetConfig.enabled ? (
-                      <div className="px-4 pb-4 pl-10">
-                        <SettingsFold
-                          id="context-budget-advanced"
-                          title={t("settings:models.feature.compress.budget_advanced")}
-                          summary={budgetConfig.toolAgingEnabled ? t("settings:models.feature.compress.budget_summary_on") : undefined}
-                          open={budgetAdvancedOpen}
-                          onOpenChange={setBudgetAdvancedOpen}
-                        >
-                          <SettingsRows>
-                            <SettingsRow
-                              label={t("settings:models.feature.compress.budget_aging_title")}
-                              description={t("settings:models.feature.compress.budget_aging_desc")}
-                              control={
-                                <Switch
-                                  checked={budgetConfig.toolAgingEnabled}
-                                  onCheckedChange={(checked) => patchBudget({ toolAgingEnabled: checked })}
-                                  aria-label={t("settings:models.feature.compress.budget_aging_title")}
-                                />
-                              }
-                            />
-                            <SettingsRow
-                              label={t("settings:models.feature.compress.budget_keep_title")}
-                              description={t("settings:models.feature.compress.budget_keep_desc")}
-                              control={
-                                <Input
-                                  className="w-24"
-                                  inputMode="numeric"
-                                  disabled={!budgetConfig.toolAgingEnabled}
-                                  aria-label={t("settings:models.feature.compress.budget_keep_title")}
-                                  value={String(budgetConfig.toolAgingKeepTurns)}
-                                  onChange={(event) => {
-                                    const n = Math.round(Number(event.target.value));
-                                    patchBudget({ toolAgingKeepTurns: Number.isFinite(n) ? Math.min(16, Math.max(1, n)) : 2 });
-                                  }}
-                                />
-                              }
-                            />
-                            <SettingsRow
-                              label={t("settings:models.feature.compress.budget_excerpt_title")}
-                              description={t("settings:models.feature.compress.budget_excerpt_desc")}
-                              control={
-                                <Input
-                                  className="w-24"
-                                  inputMode="numeric"
-                                  disabled={!budgetConfig.toolAgingEnabled}
-                                  aria-label={t("settings:models.feature.compress.budget_excerpt_title")}
-                                  value={String(budgetConfig.toolAgingExcerptChars)}
-                                  onChange={(event) => {
-                                    const n = Math.round(Number(event.target.value));
-                                    patchBudget({ toolAgingExcerptChars: Number.isFinite(n) ? Math.min(2000, Math.max(0, n)) : 200 });
-                                  }}
-                                />
-                              }
-                            />
-                          </SettingsRows>
-                        </SettingsFold>
-                      </div>
-                    ) : null}
-                    {/* S7:把「折哪一段、摘要怎么写」交给模型自己裁决(仅工作区会话)。
-                        原文只增不删:折叠只改发送面,随时可逐字召回。 */}
-                    <SettingsRow
-                      label={
-                        <span className="flex items-center gap-2">
-                          <Layers className="size-4 shrink-0 text-[var(--ds-icon)]" />
-                          {t("settings:models.feature.compress.tools_title")}
-                        </span>
-                      }
-                      description={
-                        <span className="block pl-6">{t("settings:models.feature.compress.tools_desc")}</span>
-                      }
-                      control={
-                        <Switch
-                          checked={contextToolsConfig.enabled}
-                          onCheckedChange={(checked) => patchContextTools({ enabled: checked })}
-                          aria-label={t("settings:models.feature.compress.tools_title")}
-                        />
-                      }
-                    />
-                    {contextToolsConfig.enabled ? (
-                      <React.Fragment>
-                        <SettingsRow
-                          label={t("settings:models.feature.compress.tools_nudge_title")}
-                          description={t("settings:models.feature.compress.tools_nudge_desc")}
-                          control={
-                            <Switch
-                              checked={contextToolsConfig.nudgeEnabled}
-                              onCheckedChange={(checked) => patchContextTools({ nudgeEnabled: checked })}
-                              aria-label={t("settings:models.feature.compress.tools_nudge_title")}
-                            />
-                          }
-                        />
-                        <div className="px-4 pb-4 pl-10">
-                          <SettingsFold
-                            id="context-tools-advanced"
-                            title={t("settings:models.feature.compress.tools_advanced")}
-                            open={contextToolsAdvancedOpen}
-                            onOpenChange={setContextToolsAdvancedOpen}
-                          >
-                            <SettingsRows>
-                              <SettingsRow
-                                label={t("settings:models.feature.compress.tools_nudge_gate_title")}
-                                description={t("settings:models.feature.compress.tools_nudge_gate_desc")}
-                                control={
-                                  <Input
-                                    className="w-28"
-                                    inputMode="numeric"
-                                    disabled={!contextToolsConfig.nudgeEnabled}
-                                    aria-label={t("settings:models.feature.compress.tools_nudge_gate_title")}
-                                    value={String(contextToolsConfig.nudgeGrowthTokens)}
-                                    onChange={(event) => {
-                                      const n = Math.round(Number(event.target.value));
-                                      patchContextTools({ nudgeGrowthTokens: Number.isFinite(n) ? Math.min(200000, Math.max(500, n)) : 8000 });
-                                    }}
-                                  />
-                                }
-                              />
-                              <SettingsRow
-                                label={t("settings:models.feature.compress.tools_read_budget_title")}
-                                description={t("settings:models.feature.compress.tools_read_budget_desc")}
-                                control={
-                                  <Input
-                                    className="w-28"
-                                    inputMode="numeric"
-                                    aria-label={t("settings:models.feature.compress.tools_read_budget_title")}
-                                    value={String(contextToolsConfig.readOriginalMaxTokens)}
-                                    onChange={(event) => {
-                                      const n = Math.round(Number(event.target.value));
-                                      patchContextTools({ readOriginalMaxTokens: Number.isFinite(n) ? Math.min(100000, Math.max(500, n)) : 8000 });
-                                    }}
-                                  />
-                                }
-                              />
-                            </SettingsRows>
-                          </SettingsFold>
-                        </div>
-                      </React.Fragment>
-                    ) : null}
-                    {/* S-F1:工具结果头尾裁剪。默认开——阈值内逐字节不动,开关关闭时
-                        发送面与引入前一致。 */}
-                    <SettingsRow
-                      label={
-                        <span className="flex items-center gap-2">
-                          <Gauge className="size-4 shrink-0 text-[var(--ds-icon)]" />
-                          {t("settings:models.feature.compress.clip_title")}
-                        </span>
-                      }
-                      description={
-                        <span className="block pl-6">{t("settings:models.feature.compress.clip_desc")}</span>
-                      }
-                      control={
-                        <Switch
-                          checked={resultClipConfig.enabled}
-                          onCheckedChange={(checked) => patchResultClip({ enabled: checked })}
-                          aria-label={t("settings:models.feature.compress.clip_title")}
-                        />
-                      }
-                    />
-                    {resultClipConfig.enabled ? (
-                      <div className="px-4 pb-4 pl-10">
-                        <SettingsFold
-                          id="result-clip-advanced"
-                          title={t("settings:models.feature.compress.clip_advanced")}
-                          summary={t("settings:models.feature.compress.clip_summary", {
-                            threshold: resultClipConfig.thresholdChars,
-                          })}
-                          open={resultClipAdvancedOpen}
-                          onOpenChange={setResultClipAdvancedOpen}
-                        >
-                          <SettingsRows>
-                            <SettingsRow
-                              label={t("settings:models.feature.compress.clip_threshold_title")}
-                              description={t("settings:models.feature.compress.clip_threshold_desc")}
-                              control={
-                                <Input
-                                  className="w-28"
-                                  inputMode="numeric"
-                                  aria-label={t("settings:models.feature.compress.clip_threshold_title")}
-                                  value={String(resultClipConfig.thresholdChars)}
-                                  onChange={(event) => {
-                                    const n = Math.round(Number(event.target.value));
-                                    if (Number.isFinite(n)) patchResultClip({ thresholdChars: Math.min(1_000_000, Math.max(1000, n)) });
-                                  }}
-                                />
-                              }
-                            />
-                            <SettingsRow
-                              label={t("settings:models.feature.compress.clip_head_title")}
-                              description={t("settings:models.feature.compress.clip_head_desc")}
-                              control={
-                                <Input
-                                  className="w-28"
-                                  inputMode="numeric"
-                                  aria-label={t("settings:models.feature.compress.clip_head_title")}
-                                  value={String(resultClipConfig.headChars)}
-                                  onChange={(event) => {
-                                    const n = Math.round(Number(event.target.value));
-                                    if (Number.isFinite(n)) patchResultClip({ headChars: Math.min(1_000_000, Math.max(100, n)) });
-                                  }}
-                                />
-                              }
-                            />
-                            <SettingsRow
-                              label={t("settings:models.feature.compress.clip_tail_title")}
-                              description={t("settings:models.feature.compress.clip_tail_desc")}
-                              control={
-                                <Input
-                                  className="w-28"
-                                  inputMode="numeric"
-                                  aria-label={t("settings:models.feature.compress.clip_tail_title")}
-                                  value={String(resultClipConfig.tailChars)}
-                                  onChange={(event) => {
-                                    const n = Math.round(Number(event.target.value));
-                                    if (Number.isFinite(n)) patchResultClip({ tailChars: Math.min(1_000_000, Math.max(0, n)) });
-                                  }}
-                                />
-                              }
-                            />
-                          </SettingsRows>
-                        </SettingsFold>
-                      </div>
-                    ) : null}
-                  </React.Fragment>
-                ) : null}
               </React.Fragment>
             );
           })}
         </SettingsRows>
+
+        {/* 文档解析 + 各引擎凭据是同一个功能,内部不加分割线;行距靠 SettingsRow 自身留白。 */}
+        <div>
+          <SettingsRow
+            label={
+              <span className="flex items-center gap-2">
+                <ScanText className="size-4 shrink-0 text-[var(--ds-icon)]" />
+                {t("settings:models.feature.ocr.doc_group")}
+              </span>
+            }
+            description={
+              <span className="block pl-6">{t("settings:models.feature.ocr.doc_group_desc")}</span>
+            }
+            control={
+              <div className="w-60 max-w-full min-w-0">
+                <Select
+                  value={draft.ocrDocEngine}
+                  onValueChange={(ocrDocEngine) => patchDraft({ ocrDocEngine })}
+                >
+                  <SelectTrigger
+                    className="w-full"
+                    aria-label={t("settings:models.feature.ocr.engine_label")}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {OCR_DOC_ENGINES.map((engine) => (
+                      <SelectItem key={engine} value={engine}>
+                        {t(`settings:models.feature.ocr.engine.${engine}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            }
+          />
+
+          {draft.ocrDocEngine === "deepseek" ? (
+            <>
+              <SettingsRow
+                className="pl-6"
+                label={t("settings:models.feature.ocr.deepseek_key_title")}
+                description={t("settings:models.feature.ocr.deepseek_key_desc")}
+                control={
+                  <div className="w-60 max-w-full min-w-0">
+                    <PasswordInput
+                      value={draft.deepseekOcrApiKey}
+                      onChange={(deepseekOcrApiKey) => patchDraft({ deepseekOcrApiKey })}
+                      placeholder="sk-..."
+                      aria-label={t("settings:models.feature.ocr.deepseek_key_title")}
+                    />
+                  </div>
+                }
+              />
+              <SettingsRow
+                className="pl-6"
+                label={t("settings:models.feature.ocr.deepseek_purpose_title")}
+                description={t("settings:models.feature.ocr.deepseek_purpose_desc")}
+                control={
+                  <div className="w-60 max-w-full min-w-0">
+                    <Select
+                      value={draft.deepseekOcrPurpose}
+                      onValueChange={(deepseekOcrPurpose) => patchDraft({ deepseekOcrPurpose })}
+                    >
+                      <SelectTrigger
+                        className="w-full"
+                        aria-label={t("settings:models.feature.ocr.deepseek_purpose_title")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="text_recognition">
+                          {t("settings:models.feature.ocr.purpose_text")}
+                        </SelectItem>
+                        <SelectItem value="rich_layout_recognition">
+                          {t("settings:models.feature.ocr.purpose_rich")}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                }
+              />
+            </>
+          ) : null}
+          {draft.ocrDocEngine === "paddle" ? (
+            <>
+              <SettingsRow
+                className="pl-6"
+                label={t("settings:models.feature.ocr.paddle_token_title")}
+                description={t("settings:models.feature.ocr.paddle_token_desc")}
+                control={
+                  <div className="w-60 max-w-full min-w-0">
+                    <PasswordInput
+                      value={draft.paddleOcrToken}
+                      onChange={(paddleOcrToken) => patchDraft({ paddleOcrToken })}
+                      aria-label={t("settings:models.feature.ocr.paddle_token_title")}
+                    />
+                  </div>
+                }
+              />
+              <SettingsRow
+                className="pl-6"
+                label={t("settings:models.feature.ocr.paddle_model_title")}
+                description={t("settings:models.feature.ocr.paddle_model_desc")}
+                control={
+                  <div className="w-60 max-w-full min-w-0">
+                    <Select
+                      value={draft.paddleOcrModel}
+                      onValueChange={(paddleOcrModel) => patchDraft({ paddleOcrModel })}
+                    >
+                      <SelectTrigger
+                        className="w-full"
+                        aria-label={t("settings:models.feature.ocr.paddle_model_title")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PADDLE_OCR_MODELS.map((model) => (
+                          <SelectItem key={model} value={model}>
+                            {model}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                }
+              />
+              {/* 子行不含图标,备注也顶格,与子行文字左对齐。 */}
+              <p className="pb-1 pl-6 text-xs text-[var(--ds-text-tertiary)]">
+                {t("settings:models.feature.ocr.paddle_endpoint_note", {
+                  endpoint: PADDLE_OCR_JOBS_URL,
+                })}
+              </p>
+            </>
+          ) : null}
+          {draft.ocrDocEngine === "mineru" ? (
+            <>
+              <SettingsRow
+                className="pl-6"
+                label={t("settings:models.feature.ocr.mineru_key_title")}
+                description={t("settings:models.feature.ocr.mineru_key_desc")}
+                control={
+                  <div className="w-60 max-w-full min-w-0">
+                    <PasswordInput
+                      value={draft.mineruApiKey}
+                      onChange={(mineruApiKey) => patchDraft({ mineruApiKey })}
+                      aria-label={t("settings:models.feature.ocr.mineru_key_title")}
+                    />
+                  </div>
+                }
+              />
+              <SettingsRow
+                className="pl-6"
+                label={t("settings:models.feature.ocr.mineru_model_title")}
+                description={t("settings:models.feature.ocr.mineru_model_desc")}
+                control={
+                  <div className="w-60 max-w-full min-w-0">
+                    <Select
+                      value={draft.mineruModelVersion}
+                      onValueChange={(mineruModelVersion) => patchDraft({ mineruModelVersion })}
+                    >
+                      <SelectTrigger
+                        className="w-full"
+                        aria-label={t("settings:models.feature.ocr.mineru_model_title")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="pipeline">
+                          {t("settings:models.feature.ocr.mineru_model_pipeline")}
+                        </SelectItem>
+                        <SelectItem value="vlm">
+                          {t("settings:models.feature.ocr.mineru_model_vlm")}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                }
+              />
+              <SettingsRow
+                className="pl-6"
+                label={t("settings:models.feature.ocr.mineru_timeout_title")}
+                description={t("settings:models.feature.ocr.mineru_timeout_desc")}
+                control={
+                  <Input
+                    className="w-24"
+                    inputMode="numeric"
+                    value={String(draft.mineruTimeoutSeconds)}
+                    aria-label={t("settings:models.feature.ocr.mineru_timeout_title")}
+                    onChange={(event) => {
+                      const n = Math.round(Number(event.target.value));
+                      if (Number.isFinite(n))
+                        patchDraft({ mineruTimeoutSeconds: Math.min(3600, Math.max(30, n)) });
+                    }}
+                  />
+                }
+              />
+            </>
+          ) : null}
+        </div>
       </SettingsGroup>
-      <Dialog
-        open={Boolean(editingPrompt)}
-        onOpenChange={(open) => {
-          if (open) return;
-          setEditingPrompt(null);
-          setCompressEngineTab("chat");
-          setFastTab("title");
-        }}
-      >
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
-            <div className="flex items-center justify-between gap-3 pr-8">
-              <DialogTitle>{activePrompt?.title ?? t("settings:models.edit_prompt")}</DialogTitle>
-              {fastToggleKey ? (
-                <Switch
-                  size="sm"
-                  checked={draft[fastToggleKey]}
-                  onCheckedChange={(checked) => patchDraft({ [fastToggleKey]: checked })}
-                  aria-label={activePrompt?.title}
-                />
-              ) : null}
-            </div>
-            <DialogDescription>
-              {activePromptKey === "compressPrompt" && compressEngineTab === "kernel"
-                ? "Agent 内核在上下文接近上限时使用此内置摘要指令。会话历史压缩使用另一页的可编辑指令。"
-                : `${t("settings:models.variables_label")}${activePrompt?.variables ?? ""}`}
-            </DialogDescription>
-          </DialogHeader>
-          {activePromptKey === "compressPrompt" ? (
-            // 会话历史压缩指令可编辑；Agent 内核的摘要指令内置、只读。
-            // 其余 prompt 无引擎差异,不显示此切换。
-            <SegmentedTabs
-              size="sm"
-              className="self-start"
-              aria-label={activePrompt?.title}
-              items={(["chat", "kernel"] as const).map((tab) => ({
-                value: tab,
-                label: tab === "kernel" ? "Agent 内核" : t("settings:models.compress_engine.chat"),
-              }))}
-              value={compressEngineTab}
-              onChange={setCompressEngineTab}
-            />
-          ) : null}
-          {editingPrompt === "titlePrompt" || editingPrompt === "suggestionPrompt" ? (
-            // 快速模型下标题/建议两条提示词:对话框内切换编辑(与压缩的分引擎切换同构)。
-            <SegmentedTabs
-              size="sm"
-              className="self-start"
-              aria-label={activePrompt?.title}
-              items={(["title", "suggestion"] as const).map((tab) => ({
-                value: tab,
-                label: t(`settings:models.fast_tab.${tab}`),
-              }))}
-              value={fastTab}
-              onChange={setFastTab}
-            />
-          ) : null}
-          {activePromptKey ? (
-            activePromptKey === "compressPrompt" && compressEngineTab === "kernel" ? (
-              <Textarea
-                value={kernelCompactionPrompt ?? "…"}
-                readOnly
-                className="h-[420px] font-mono text-xs opacity-80"
-              />
-            ) : (
-              <Textarea
-                value={draft[activePromptKey]}
-                onChange={(event) => patchDraft({ [activePromptKey]: event.target.value })}
-                className="h-[420px] font-mono text-xs"
-              />
-            )
-          ) : null}
-          <DialogFooter>
-            {activePromptKey && !(activePromptKey === "compressPrompt" && compressEngineTab === "kernel") ? (
-              <Button
-                type="button"
-                variant="tertiary"
-                onClick={() => patchDraft({ [activePromptKey]: promptMeta[activePromptKey].defaultValue })}
-              >
-                <RefreshCw className="size-4" />
-                {t("settings:models.reset_default")}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              onClick={() => {
-                setEditingPrompt(null);
-                setCompressEngineTab("chat");
-                setFastTab("title");
-              }}
-            >
-              {t("settings:models.done")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* 「百万鬼夜行」与场景档并列:总开关关着时只显示一行,打开后六个参数平铺。 */}
+      <OrchestratorSettings settings={settings} />
     </>
   );
 }

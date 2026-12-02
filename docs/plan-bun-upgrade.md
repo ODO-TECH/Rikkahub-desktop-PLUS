@@ -87,7 +87,7 @@
 **B2 基线对照（半天）**：先在 1.4.2 上记录：pc-server 全量测试通过/跳过/失败数、web-ui 单测数、核心冒烟结果、Windows 编译 exe 字节数、便携冷启动秒数（三次取中）。再在 1.4.5 上重跑同一套，产出对照表。已知 Windows flake（Temp EPERM、e2e EBUSY）按 dev-workflow §6 口径剔除。
 **B3 代理语义对齐（1 天）**：§3.1 的三件事；`proxy-behavior-smoke` 新旧断言对照（1.4.2 红、1.4.5 绿）；`request-chain` 与真实 mock 供应商链路复跑。
 **B4 打包与实机验收（1 天）**：Windows `bun run compile` → `deploy:portable` → 便携包冒烟（见 §5）；Linux 在 Debian 副本用 1.4.5 跑 `build-linux.sh` → tar.gz 实跑；Docker 用 `oven/bun:1.4.5` 重建镜像 → 容器内健康检查；CI 两个 workflow 跑绿。
-**B5 文档与发布（半天）**：§2 表内文档 + §3 注释改写；发布说明一行（"运行时 Bun 升级到 1.4.5；代理环境变量处理对齐新版语义"）；同步 sekibanki / reimu（先各自快照）。
+**B5 文档与发布（半天）**：§2 表内文档 + §3 注释改写；发布说明一行（"运行时 Bun 升级到 1.4.5；代理环境变量处理对齐新版语义"）；只在 alpha 同步（suika / reimu 已归档，不再同步）。
 
 ## 5. 验收矩阵
 

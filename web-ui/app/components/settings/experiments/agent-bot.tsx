@@ -13,6 +13,8 @@ import {
   SettingsSwitchRow,
 } from "~/components/settings/shared";
 import { WorkspaceToolsSection } from "~/components/settings/extensions/workspace";
+import { SandboxSection } from "~/components/settings/sandbox";
+import { ShellPathSection, SubagentSection } from "~/components/settings/tool-runtime";
 import { Input } from "~/components/ui/input";
 import { AgentBotAuditSection } from "./agent-bot-audit";
 
@@ -154,6 +156,11 @@ export function AgentBotSection({ settings, onSettings }: SettingsSectionProps) 
       >
         <AgentBotAuditSection />
       </SettingsFold>
+      {/* 工具运行环境:子智能体白名单、受限沙盒、终端路径。2026-12-01 从「通用 › 应用」
+          搬来——它们描述的都是 Agent 调工具时的运行条件,和运行策略放在一页才连得上。 */}
+      <SubagentSection settings={settings} onSettings={onSettings} />
+      <SandboxSection settings={settings} />
+      <ShellPathSection settings={settings} onSettings={onSettings} />
       {/* 原「拓展 › 工作区工具」整页并入 Agent(2026-11-23 用户反馈)。 */}
       <SettingsGroup
         title="工作区工具"

@@ -22,7 +22,10 @@ import { openAiToolOutput } from "../tools/format";
 import { prepareMemoryRecall } from "../memory/recall";
 import { prepareDynamicRecall } from "../memory/dynamic-recall";
 import { prepareMoodInjection } from "../mood/injection";
-import { DesktopProvider, fromApi } from "./provider";
+import { fromApi } from "./provider";
+import { resolveTarget, runtimeFor, type ModelTarget } from "./model-target";
+import { effectiveAgentModelPreset, normalizeOrchestratorConfig } from "../foundation/types/settings/orchestrator-config";
+import { PLAN_ANNOTATION, prepareOrchestratorPlan, shouldPlan } from "./orchestrator";
 import { desktopKernelLimits } from "./limits";
 import { desktopTransportRetryOptions } from "./transport-retry";
 
@@ -50,8 +53,20 @@ export function kernelSchema(raw: any): Schema {
 }
 
 export async function runKernelGeneration(ctx: EngineRunContext, sink: GenerationEventSink, signal?: AbortSignal): Promise<string> {
+  const agent=ctx.conversation.conversationKind !== "chat" && (ctx.executionMode ?? ctx.conversation.executionMode) !== "chat";
+  const orchestrator=normalizeOrchestratorConfig(state.settings.orchestrator);
+  let plannerTarget:ModelTarget | null=null;
+  let executorTarget:ModelTarget={provider:ctx.provider,model:ctx.model,assistant:ctx.assistant};
+  if(effectiveAgentModelPreset(ctx.assistant.agentModelPreset,Boolean(ctx.conversation.workspaceId),agent?"agent":"chat") === "orchestrator"
+    && orchestrator.enabled && orchestrator.plannerModelId) {
+    const planner=resolveTarget(ctx.assistant,orchestrator.plannerModelId,orchestrator.plannerEffort);
+    const executor=orchestrator.executorModelId
+      ? resolveTarget(ctx.assistant,orchestrator.executorModelId,orchestrator.executorEffort)
+      : {...executorTarget,assistant:{...ctx.assistant,...(orchestrator.executorEffort?{reasoningLevel:orchestrator.executorEffort}:{})}};
+    if(planner && executor) {plannerTarget=planner;executorTarget=executor;ctx={...ctx,...executorTarget};}
+    else console.warn("[orchestrator] configured model unavailable or disabled; using the conversation model");
+  }
   const {conversation,assistant,model}=ctx;
-  const agent=(ctx.executionMode ?? conversation.executionMode) !== "chat";
   await prepareMemoryRecall(conversation,assistant);
   await prepareDynamicRecall(conversation,assistant,signal);
   await prepareMoodInjection(conversation,assistant);
@@ -130,10 +145,39 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
       } finally {context.signal.removeEventListener("abort",cancel);supervised.delete(ticket.id);}
     },
   });
-  const provider=new DesktopProvider(ctx,request=>{
+  const beforeRequest=(request:import("../../agent-kernel/src/types").ModelRequest)=>{
     for(const t of request.tools) if(unique.has(t.name)) t.parameters=unique.get(t.name).parameters;
-  },id=>id===rootId);
-  runtime=new AgentRuntime({store:kernelStore(),provider,tools,modelSlots,backgroundModelSlots,toolScheduler,artifactPaging:agent,childModels:[model.modelId],
+  };
+  const onEvent=(event:import("../../agent-kernel/src/types").KernelEvent)=>{
+      if(event.type === "delta") {
+        if(event.runId === rootId) sink({kind:event.kind === "text"?"text_delta":"reasoning_delta",text:event.text});
+        return;
+      }
+      if(event.type === "model_state") {
+        const view=liveRuns.get(event.runId);
+        if(view)(view as any).modelState={phase:event.phase,at:event.at,...(event.queuedMs!==undefined?{queuedMs:event.queuedMs}:{})};
+        if(event.phase === "request")console.log(`[kernel-timing] run=${event.runId} queue=${event.queuedMs}ms`);
+        return;
+      }
+      const run=runtime.inspect(event.runId);
+      if(event.type === "compacted" && event.runId === rootId) sink({kind:"engine_status",status:{busy:false}});
+      if(event.type === "tool") {
+        const tool=run.pendingTools.find(t=>t.call.id === event.callId);
+        if(!tool) return;
+        if(!registered.has(event.callId)) {
+          registered.add(event.callId);
+          sink({kind:"tool_call_created",toolCallId:event.callId,toolName:tool.call.name,input:tool.call.arguments,
+            approvalState:initialApprovalState(tool.call.name,currentAssistant(),conversation,tool.call.arguments),
+            ...(event.runId !== rootId?{metadata:{kernelChildRunId:event.runId,kernelRootRunId:rootId}}:{})});
+        }
+        if(tool.status === "done" && !pendingResults.has(event.callId)) {
+          pendingResults.add(event.callId);
+          sink({kind:"tool_result",toolCallId:event.callId,output:[{type:"text",text:tool.output?.content ?? ""}]});
+        }
+      }
+  };
+  runtime=runtimeFor(ctx,executorTarget,{store:kernelStore(),tools,modelSlots,backgroundModelSlots,toolScheduler,artifactPaging:agent,
+    beforeRequest,isRoot:id=>id===rootId,
     beforeStep(run) {
       liveRuns.set(run.id,run);
       if(run.id !== rootId) return;
@@ -166,34 +210,7 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
       return decision?.action === "inject" ? [decision.text] : [];
     },
     ...desktopTransportRetryOptions(state.settings.agentLoop),
-    onEvent(event) {
-      if(event.type === "delta") {
-        if(event.runId === rootId) sink({kind:event.kind === "text"?"text_delta":"reasoning_delta",text:event.text});
-        return;
-      }
-      if(event.type === "model_state") {
-        const view=liveRuns.get(event.runId);
-        if(view)(view as any).modelState={phase:event.phase,at:event.at,...(event.queuedMs!==undefined?{queuedMs:event.queuedMs}:{})};
-        if(event.phase === "request")console.log(`[kernel-timing] run=${event.runId} queue=${event.queuedMs}ms`);
-        return;
-      }
-      const run=runtime.inspect(event.runId);
-      if(event.type === "compacted" && event.runId === rootId) sink({kind:"engine_status",status:{busy:false}});
-      if(event.type === "tool") {
-        const tool=run.pendingTools.find(t=>t.call.id === event.callId);
-        if(!tool) return;
-        if(!registered.has(event.callId)) {
-          registered.add(event.callId);
-          sink({kind:"tool_call_created",toolCallId:event.callId,toolName:tool.call.name,input:tool.call.arguments,
-            approvalState:initialApprovalState(tool.call.name,currentAssistant(),conversation,tool.call.arguments),
-            ...(event.runId !== rootId?{metadata:{kernelChildRunId:event.runId,kernelRootRunId:rootId}}:{})});
-        }
-        if(tool.status === "done" && !pendingResults.has(event.callId)) {
-          pendingResults.add(event.callId);
-          sink({kind:"tool_result",toolCallId:event.callId,output:[{type:"text",text:tool.output?.content ?? ""}]});
-        }
-      }
-    },
+    onEvent,
   });
   if(!recovered) {runtime.recover();recovered=true;}
   const context=Math.max(8192,contextWindowFor(modelsDevCache,ctx.provider,model.modelId) ?? 64000);
@@ -204,9 +221,38 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
   runtime.store.save(initial);
   ctx.target.message.annotations.push({type:"kernel_run",id:rootId});
   let run:Run;
-  try {run=await runtime.resume(rootId,signal);}
-  finally {for(const [id,view] of liveRuns)if(view.rootId===rootId)liveRuns.delete(id);}
-  sink({kind:"usage",usage:{promptTokens:run.usage.inputTokens,completionTokens:run.usage.outputTokens,totalTokens:run.usage.inputTokens+run.usage.outputTokens}});
+  let plannerUsage={inputTokens:0,outputTokens:0};
+  try {
+    if(plannerTarget && shouldPlan(orchestrator,conversation)) {
+      sink({kind:"engine_status",status:{busy:true,phase:"planning",startedAt:Date.now()}});
+      const target=plannerTarget;
+      const planner=runtimeFor(ctx,target,{store:kernelStore(),tools:tools.filter(t=>t.readOnly),modelSlots,backgroundModelSlots,toolScheduler,
+        artifactPaging:false,beforeRequest,onEvent,isRoot:()=>false,requestLimit:orchestrator.plannerMaxRequests,
+        ...desktopTransportRetryOptions(state.settings.agentLoop),
+        beforeStep(run){liveRuns.set(run.id,run);},
+      });
+      const plannerContext=Math.max(8192,contextWindowFor(modelsDevCache,target.provider,target.model.modelId) ?? 64000);
+      // Encode history for the planner's own reasoning preference and assistant override.
+      const plannerHistory=conversationMessagesForApi(conversation,target.assistant,target.provider.includeHistoryReasoning !== false,true,true).map(fromApi);
+      if(plannerHistory.at(-1)?.role === "user") plannerHistory.pop();
+      const result=await prepareOrchestratorPlan({executor:runtime,rootId,planner,modelId:target.model.modelId,
+        history:plannerHistory,last,tools:[...unique.keys()],signal,
+        limits:{...desktopKernelLimits(true,plannerContext,internalOutputCap(modelsDevCache,target.provider,target.model.modelId,target.assistant.maxTokens || 4096)),
+          maxSteps:8,maxRequests:orchestrator.plannerMaxRequests}});
+      plannerUsage=result.run.usage;
+      if(result.planned) ctx.target.message.annotations.push({type:PLAN_ANNOTATION,plannerRunId:result.run.id,at:Date.now()});
+      sink({kind:"engine_status",status:{busy:false}});
+    }
+    run=await runtime.resume(rootId,signal);
+  } catch(error) {
+    runtime.cancel(rootId);
+    throw error;
+  } finally {
+    if(plannerTarget) sink({kind:"engine_status",status:{busy:false}});
+    for(const [id,view] of liveRuns)if(view.rootId===rootId)liveRuns.delete(id);
+  }
+  const inputTokens=run.usage.inputTokens+plannerUsage.inputTokens,outputTokens=run.usage.outputTokens+plannerUsage.outputTokens;
+  sink({kind:"usage",usage:{promptTokens:inputTokens,completionTokens:outputTokens,totalTokens:inputTokens+outputTokens}});
   if(signal?.aborted) throw new DOMException("Generation stopped","AbortError");
   if(run.status !== "completed") throw new Error(run.error || `Agent 已停止：${run.status}`);
   return answerOf(run);

@@ -3,10 +3,10 @@
 // 只在「首次 Medium 启动」时干活,三种结局:
 //   开(设置/部署声明任一为 restricted):把工作区目录标成 Low 可写(labeling.ts,已有
 //     标注记录的跳过——icacls 对大目录的传播可达秒级)→ 用低完整性令牌把后端(自己)
-//     再拉起一遍(low-integrity.ts)→ 本准备进程干净退出;
+//     再拉起一遍(low-integrity.ts)→ 原进程保留为生命周期管理器;
 //   关:上次受限档留下的标注记录若还在,还原回 Medium,以普通模式继续;
-//   启动失败(FFI/标注不成功):还原已做的标注,以不受限模式继续并如实记日志——
-//     "降级失败还自称受限"是谎报,绝不发生。
+//   启动失败(FFI/标注不成功):还原已做的标注并返回失败,调用方拒绝裸跑。
+// Linux 使用单线程原生启动器先安装规则再 exec,容器继续由部署挂载保护。
 //
 // 位置纪律:必须在 dataDir 单实例锁之前调用——准备进程不抢锁,Low 子进程拿锁没有
 // 子进程登记豁免：低完整性替代实例必须活过本准备进程退出，由新实例持锁管理自己的子进程。
@@ -25,7 +25,10 @@ import {
   setIntegrityLabels,
   writeSandboxLabelRecord,
 } from "./labeling";
-import { buildLowSandboxEnvironment, spawnProcessAtLowIntegrity } from "./low-integrity";
+import { buildLowSandboxEnvironment, spawnProcessAtLowIntegrity, type LowIntegritySpawnOptions, type WindowsSandboxChild } from "./low-integrity";
+import { sandboxSupervisorEnvironment } from "./windows-supervisor";
+import { RUNNING_IN_CONTAINER } from "../foundation/platform";
+import { launchLinuxSandbox, linuxSandboxReport, type LinuxSandboxLaunch } from "./linux-sandbox";
 
 export type RestrictedLaunchIntent =
   | "skip" /** 非受限档且无残留,无事可做(常态,零开销) */
@@ -52,13 +55,23 @@ export function resolveRestrictedLaunchIntent(input: {
 
 export type RestrictedLaunchOutcome =
   | { action: "continue" }
+  | { action: "linux_supervised"; launch: LinuxSandboxLaunch }
+  | { action: "windows_supervised"; child: WindowsSandboxChild; options: LowIntegritySpawnOptions }
   | { action: "restored"; outcome: SandboxLabelOutcome }
-  | { action: "relaunched"; pid: number; labeled: string[]; failed: SandboxLabelOutcome["failed"] }
   | { action: "relaunch_failed"; reason: string; restored: SandboxLabelOutcome | null };
 
-/** 启动编排入口。只做决定与执行,不自行退进程——退出策略(bootCleanExit + exit 0)
- *  留给调用方 server.ts,便于此处被测试与将来复用。 */
+/** 启动编排入口。生命周期管理与退出策略留给 server.ts。 */
 export function maybeRelaunchForRestrictedSandbox(): RestrictedLaunchOutcome {
+  if (process.platform === "linux" && !RUNNING_IN_CONTAINER) {
+    try {
+      if (linuxSandboxReport()) return { action: "continue" };
+      const wantRestricted = process.env.RIKKAHUB_SANDBOX?.trim().toLowerCase() === "restricted" || peekSandboxRestricted();
+      if (!wantRestricted) return { action: "continue" };
+      return { action: "linux_supervised", launch: launchLinuxSandbox() };
+    } catch (error) {
+      return { action: "relaunch_failed", reason: error instanceof Error ? error.message : String(error), restored: null };
+    }
+  }
   const record = readSandboxLabelRecord(dataDir);
   const intent = resolveRestrictedLaunchIntent({
     platform: process.platform,
@@ -124,23 +137,26 @@ export function maybeRelaunchForRestrictedSandbox(): RestrictedLaunchOutcome {
   // dataDir 必须实测带 Low 标签——低完整性进程写不了自己的库,标不上就别降级
   // (这条不信任记录:记录说标过不等于现在真是 Low)。
   if (readIntegrityLabel(dataDir) !== "low") {
-    const reason = `数据目录完整性标注未生效(${labelOutcome.failed.find((f) => f.dir.toLowerCase() === dataDir.toLowerCase())?.error ?? "icacls 查询非 Low"})`;
+    const reason = `数据目录完整性标注未生效(${labelOutcome.failed.find((f) => f.dir.toLowerCase() === dataDir.toLowerCase())?.error ?? "安全描述符查询非 Low"})`;
     bootNote("sandboxRelaunchAborted", reason);
     const restored = dirs.length > 0 ? restoreLabelsFromRecord(dataDir) : null;
     return { action: "relaunch_failed", reason, restored };
   }
 
-  const spawned = spawnProcessAtLowIntegrity({
+  const options: LowIntegritySpawnOptions = {
     exe: process.execPath,
     args: Bun.argv.slice(1),
     cwd: process.cwd(),
-    env: buildLowSandboxEnvironment(dataDir, process.env),
-  });
+    env: buildLowSandboxEnvironment(dataDir, { ...process.env, ...sandboxSupervisorEnvironment() }),
+    supervise: true,
+  };
+  const spawned = spawnProcessAtLowIntegrity(options);
   if (!spawned.ok) {
     bootNote("sandboxRelaunchFailed", spawned.error);
     const restored = dirs.length > 0 ? restoreLabelsFromRecord(dataDir) : null;
     return { action: "relaunch_failed", reason: spawned.error, restored };
   }
   bootNote("sandboxRelaunched", `pid ${spawned.pid},标注 ${dirs.length} 个目录(耗时 ${labelOutcome.durationMs}ms)`);
-  return { action: "relaunched", pid: spawned.pid, labeled: dirs, failed: labelOutcome.failed };
+  if (!spawned.child) return { action: "relaunch_failed", reason: "Restricted child supervision is unavailable", restored: null };
+  return { action: "windows_supervised", child: spawned.child, options };
 }

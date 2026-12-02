@@ -25,7 +25,7 @@ docker compose logs -f
 访问密码在 compose 里是**必填项**：没有设置时 `docker compose up` 会直接报错退出，而不是起一个不鉴权的服务。只构建镜像、不用 compose 时，密码同样必须显式给出：
 
 ```bash
-docker build -t rikkahub-desktop-plus:0.2.2 .
+docker build -t rikkahub-desktop-plus:0.2.3 .
 docker run -d --name rikkahub-plus \
   --restart unless-stopped \
   --read-only \
@@ -35,7 +35,7 @@ docker run -d --name rikkahub-plus \
   -p 11451:11451 \
   -e RIKKAHUB_PASSWORD='换成你的密码' \
   -v "$PWD/pc-data:/app/pc-data" \
-  rikkahub-desktop-plus:0.2.2
+  rikkahub-desktop-plus:0.2.3
 ```
 
 `docker run` 不会继承 compose 里的加固项。上面几个参数至少要补齐 `--read-only`、`--tmpfs /tmp`、`--cap-drop ALL`、`--security-opt no-new-privileges`；少了 `--read-only` 根 fs 就是可写的，沙盒会如实报 `not_enforced`。镜像已经固定 `USER 1000:1000`，不需要再传 `--user`。
@@ -219,3 +219,9 @@ docker exec -it rikkahub-plus bash          # 运行时自带 bash，可直接�
 - 页面能开但 API 403：反代没透传 `Host`，或访问密码/token 失效。
 - 备份导出失败：确认 `docker exec rikkahub-plus which zip` 有输出；正常镜像应指向 `/usr/bin/zip`。
 - 数据目录权限问题：镜像以 uid 1000 运行；换 uid 见 §2 末尾，`HOME` 要一并指到可写位置。
+
+## 沙盒资源默认值
+
+Compose 默认内存和 CPU 不限，任务数量上限为 8192（包括线程）。可通过 `.env` 的 `RIKKAHUB_SANDBOX_PIDS`、`RIKKAHUB_SANDBOX_MEMORY`（例如 `16g`）、`RIKKAHUB_SANDBOX_CPUS` 调整。内存与 CPU 的 0 表示不限；Docker pids 的 -1 表示不限。只读根和 rw/ro 数据卷负责文件限制，资源状态由 cgroup 单独报告。
+
+容器检测会禁止自动打开桌面浏览器，即使覆盖 ENTRYPOINT 并省略 `--no-open` 也不调用 `xdg-open`。正常重启请使用 `docker compose restart` 或 `docker restart rikkahub-plus`，应用内自重启会明确拒绝并继续服务。正常停止会刷盘、释放数据锁；强制停止后再启动会恢复陈旧锁。Docker 容器退出时清理同一容器内所有进程。

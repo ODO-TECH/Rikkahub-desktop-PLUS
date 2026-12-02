@@ -5,6 +5,26 @@ import {model,provider} from "../model-providers";
 import type {EngineRunContext} from "../engines";
 import type {Message,ModelEvent,ModelRequest} from "../../agent-kernel/src/types";
 
+for (const kind of ["claude", "google"] as const) {
+  test(`${kind}: parsed provider usage reaches the kernel's shared budget`, async () => {
+    const payload = kind === "claude"
+      ? { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 11, output_tokens: 3 } }
+      : { candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 3, totalTokenCount: 14 } };
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json(payload) });
+    const selected = model("usage-model", "Usage model"), assistant = defaultAssistant();
+    assistant.streamOutput = false;
+    const ctx = { provider: provider({ id: "usage-test", name: "Usage test", type: kind,
+      baseUrl: `http://127.0.0.1:${server.port}/v1`, models: [selected] }), assistant, model: selected,
+      conversation: { id: "usage", executionMode: "agent" } } as unknown as EngineRunContext;
+    try {
+      const events: ModelEvent[] = [];
+      for await (const event of new DesktopProvider(ctx, () => {}).stream({ model: selected.modelId,
+        messages: [{ role: "user", content: "usage" }], tools: [], maxOutputTokens: 1024 }, new AbortController().signal)) events.push(event);
+      expect((events.at(-1) as Extract<ModelEvent, { type: "response" }>).usage).toEqual({ inputTokens: 11, outputTokens: 3 });
+    } finally { server.stop(true); }
+  });
+}
+
 async function scenario(kind:"claude"|"google",response:unknown,assertReplay:(body:any)=>void) {
   const bodies:any[]=[];
   const server=Bun.serve({hostname:"127.0.0.1",port:0,async fetch(req){bodies.push(await req.json());return Response.json(response);}});

@@ -91,11 +91,11 @@
 
 ## 12. 备份与快照
 
-- 工具：工作区根 `tools/backup-source.py`。用法 `python tools/backup-source.py --out backups/<用途-日期> --purpose "<说明>"`，默认打 alpha / sekibanki / reimu 三棵树的源码。
+- 工具：工作区根 `tools/backup-source.py`。用法 `python tools/backup-source.py --out backups/<用途-日期> --purpose "<说明>"`，默认打 alpha / cirno 两棵树的源码（suika 与 reimu 已归档，不再参与备份）。
 - 排除依赖、构建产物（含 `web-ui/src-tauri/binaries` 的 sidecar exe）、运行数据（`pc-data` 等）、解包出来的内置 Bash；保留源码、字体与 `bash-bundle.tar.gz`。
 - 产出 `<tree>-source.zip` + `manifest.json`（文件数、字节数、sha256、排除清单、上游基线 HEAD/tag）。打完做完整性校验。
-- 时机：每个故事开工前、合入参照副本前、发版前。回滚 = 解包对应 zip 覆盖源码，**不动 `pc-data`**。
-- 参照副本（cirno / sekibanki / reimu）同步前各自再快照；内核字节一致原则不变。
+- 时机：每个故事开工前、发版前。回滚 = 解包对应 zip 覆盖源码，**不动 `pc-data`**。
+- 分支状态：`rikkahub-alpha` 是唯一开发主线（0.2.3 在此开发）；`rikkahub-cirno` 是便携包极限瘦身实验副本，仍在用；`rikkahub-suika` 与 `rikkahub-reimu` 的使命已完成，功能已并入 alpha，不再同步、不再修改，仅留作历史快照。
 
 ## 13. 上游对照与移植
 

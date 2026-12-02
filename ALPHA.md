@@ -1,4 +1,4 @@
-# RikkaHub Desktop PLUS 0.2.2
+# RikkaHub Desktop PLUS 0.2.3
 
 本目录是独立 Alpha 源码，原 `rikkahub-desktop-plus/` 未作为修改目标。重构前的源码（包括原有未提交修改）和退役的 pi 集成均另有 ZIP 备份。Alpha 使用独立数据目录，不要求迁移原有个人数据。
 
@@ -28,6 +28,18 @@ Agent 设置从实验区移出，精简为完成验证、网络重试、可选�
 
 Mermaid 预览随前端打包本地脚本，聊天代码块、工作台和文件预览均可在无外网时渲染。本地资源缺失才回退 CDN。实现移植自 PR #2，感谢 GoldenswordYJF。
 
+「百万鬼夜行」双模型编排默认关闭：在「设置 → 模型 → 场景模型 → 百万鬼夜行」配置规划模型与执行模型并开启后，从工作区 Agent 输入区的模型菜单选择该档位。规划模型先做只读调研并生成计划，执行模型收到计划后继续完成；默认会话首次成功规划一次，也可改为每回合规划。选择普通模型会回到单模型执行；纯对话隐藏该档位并使用保留的普通模型，切回 Agent 恢复原选择。规划仅开放只读文件与时间工具，失败、空计划或超限时直接执行，取消会阻止后续执行；两段 Run 共享根预算，运行详情可查看规划 Run。真实模式默认关闭；便携 Demo 首次启动会预配并选中本地模拟档位。实现与验收记录见 `docs/plan-orchestrator.md` 与 `docs/verify-orchestrator.md`。
+
+## 受限沙盒
+
+设置 → 通用 → 应用提供受限沙盒开关，保存后需完全停止并重新启动后端（容器需重启容器）才生效。Windows 与 Linux 使用不同实现：
+
+- Windows 保留低完整性文件保护。Tauri 先创建具名生命周期 Job，后端核验已被加入后才派生 Low 子进程；裸 exe 由原启动进程持续管理，私有 Job 回收整棵受限进程树，内部重启也交回原管理进程。
+- Linux 随包附带 `rikkahub-sandbox` 原生启动器：在 exec 新的 Bun 实例前关闭无关继承 FD、丢弃 capabilities、设置 `no_new_privs`、安装 Landlock 与 seccomp。要求 Landlock ABI 3 或更新；显式受限模式不支持时退出 125，不降级为无保护运行。
+- Docker 保留只读根、显式 rw/ro 挂载、非 root、cap_drop、no-new-privileges 与可配置资源上限；容器内禁止自动打开桌面浏览器。
+- 内存与 CPU 默认不限；进程/任务上限 Windows 4096、Linux/Docker 8192，可通过 `RIKKAHUB_SANDBOX_*` 调整。Linux 的内存、CPU 与非零任务上限需要已委派的 cgroup v2，无法执行时拒绝启动。
+- `/api/app/sandbox` 与设置页分别显示文件、系统调用和资源状态。授权是整个后端的目录并集；读取、网络与其他同 UID 进程不在完整隔离范围内。细节与实测限制见 `docs/REIMU-VALIDATION.md` 等 Reimu 记录。
+
 ## 内核与轻量化
 
 ```mermaid
@@ -44,7 +56,7 @@ flowchart TD
 
 `agent-kernel/` 没有第三方运行时依赖，只使用 Bun 的 SQLite、fetch 和流。桌面端在 `pc-server/kernel-engine/` 适配现有供应商、工具、审批、消息流和完成验证。保留的 OAuth 协议选段在 `vendor/pi-auth/`，无需拉取完整 pi；构建脚本、CI 与 Dockerfile 已移除 pi 克隆步骤。桌面完整应用仍有原有的 PDF、界面、SSH 等依赖，轻量内核不等同于整个客户端只有一个小文件。
 
-0.2.1 Windows 便携包继续提供 ZIP 和更小的 7z；Linux x64 提供独立的 tar.gz（服务端二进制与前端静态资源，通过浏览器访问），不构建 AppImage 或 Linux 桌面壳。Docker 提供容器部署形态。
+Windows 便携包继续提供 ZIP 和更小的 7z；Linux x64 提供独立的 tar.gz（服务端二进制与前端静态资源，通过浏览器访问），不构建 AppImage 或 Linux 桌面壳。Docker 提供容器部署形态。
 
 字体使用完整字形的 WOFF2，保留原字体选项及已有设置。维护字体时可运行 `scripts/compact-fonts.py`；日常构建不需要字体转换依赖。打包从干净暂存目录生成，排除个人数据、日志和开发依赖，避免历次构建资源累积。
 
@@ -100,3 +112,17 @@ OpenAI 兼容文本/工具流已用于端到端检查；Claude 签名思考与 G
 429 限流重试等待间隔接入桌面 kernel（1–30 秒，取设置值与 `Retry-After` 的较长值，配额/计费类 429 不重试）；Mermaid 预览改为同源加载，离线可用。两项修复移植自社区 PR #2。
 
 Windows（Bun 1.4.5）：前端 594 项单测、后端相关回归 859 项、内核 44 项通过；便携包、NSIS 安装包与源码包构建成功，便携版启动健康检查 200。Linux x64 tar.gz 与 Docker amd64 镜像由 Debian 13 / WSL 2 构建，解压启动与容器健康检查均通过。安装包未在本机实际安装。
+
+## 0.2.2 与后续整合
+
+0.2.2 已发布：可配置的 429 重试等待、Mermaid 本地打包、子进程登记与停机清理、历史一致性回归、Bun 1.4.5。发布之后 `rikkahub-alpha` 又合入了两套此前在独立副本中验收过的功能：Suika 的「百万鬼夜行」双模型编排，以及 Reimu 的跨平台受限沙盒（Windows 低完整性、Linux 原生启动器、资源策略与设置页）。两套功能默认关闭；0.2.2 发布包不包含它们，随 **0.2.3** 发布。整合后重新执行：pc-server 类型检查与全量测试 2878 通过 / 14 跳过 / 0 失败；web-ui 类型检查、595 项单测与生产构建通过；Tauri `cargo check`、Windows 沙盒冒烟、Linux 原生启动器编译与 Linux x64 打包通过。
+
+Suika 与 Reimu 两棵预览副本的使命到此结束，功能已并入本目录，不再同步。Cirno 副本仍在用于便携包极限瘦身实验，与本目录并行维护。
+
+## 0.2.3 发布验收
+
+「百万鬼夜行」双模型编排（规划 + 执行）、PaddleOCR / MinerU 文档解析引擎、设置面 UI 补全、跨平台受限沙盒（Windows 低完整性、Linux 原生启动器）随本版发布；前两项与沙盒默认关闭。
+
+Windows（Bun 1.4.5、cargo 1.99.1）：便携版解压后 `--alpha-demo` 启动，`/api/health` 200 且 version 0.2.3，Mermaid 同源资源 200；Tauri 壳与 NSIS 安装包构建成功。Linux x64 tar.gz 与 Docker amd64 镜像由 Debian 13 / WSL 2 构建：解压启动 `/api/health` 200、version 0.2.3；容器以 uid 1000、只读根运行，HEALTHCHECK 处于 healthy。安装包未在本机实际安装。
+
+**已知缺口**：`bun build --compile` 在含中文的源码路径下会以 `failed to copy bun executable into temporary file: ENOENT` 失败，需把 bun 可执行文件放在纯 ASCII 路径（如 `D:\rkbuild\bun\bun.exe`）后再编译。

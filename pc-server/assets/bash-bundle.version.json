@@ -1,8 +1,8 @@
 {
-  "bundleVersion": "msys2-1763403761364.2156",
-  "msys2MtimeMs": 1763403761364.2156,
+  "bundleVersion": "msys2-1791215336000",
+  "msys2MtimeMs": 1791215336000,
   "fileCount": 67,
-  "sha256": "c234977ae1b0c640f0bca71a194fb67c3b4cbf5c480c01059bca11b3bd67b61a",
+  "sha256": "8ee00ee7ca21ac6231513f55a0f575eca69b075d6a4825c2f52f1f20d5f054ee",
   "tools": [
     "bash.exe",
     "sh.exe",
@@ -74,5 +74,5 @@
     "msys-pcre-1.dll",
     "msys-readline8.dll"
   ],
-  "builtAt": "2026-11-27T10:52:33.306Z"
+  "builtAt": "2026-12-01T12:45:07.468Z"
 }

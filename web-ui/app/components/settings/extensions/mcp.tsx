@@ -62,8 +62,14 @@ export function McpSection({ settings, onSettings }: SectionProps) {
 }
 
 function headersOf(commonOptions: unknown): SettingsKeyValue[] {
-  const common = commonOptions && typeof commonOptions === "object" ? (commonOptions as Record<string, unknown>) : {};
-  return readMcpHeaders(common.headers).map((header) => ({ key: header.name, value: header.value }));
+  const common =
+    commonOptions && typeof commonOptions === "object"
+      ? (commonOptions as Record<string, unknown>)
+      : {};
+  return readMcpHeaders(common.headers).map((header) => ({
+    key: header.name,
+    value: header.value,
+  }));
 }
 
 /** 本地 stdio 的环境变量挂在服务器顶层 env（与 Claude Desktop / VS Code 配置同形）。 */
@@ -124,7 +130,10 @@ function mcpName(server: Record<string, unknown>, fallback: string) {
 /** 状态灯(决策①克制口径):健康快照驱动,而非 lastSyncError 化石。
  *  离线兜底——健康快照尚未到达(刚启动/后端旧版)时回退到 settings 的 connected 字段,
  *  避免首屏闪烁。idle(未启用/未被任何助手选中)永不标红。 */
-function mcpStatusKey(server: Record<string, unknown>, health?: McpHealthEntryDto): { ok: boolean; key: string } {
+function mcpStatusKey(
+  server: Record<string, unknown>,
+  health?: McpHealthEntryDto,
+): { ok: boolean; key: string } {
   const common =
     server.commonOptions && typeof server.commonOptions === "object"
       ? (server.commonOptions as Record<string, unknown>)
@@ -132,13 +141,17 @@ function mcpStatusKey(server: Record<string, unknown>, health?: McpHealthEntryDt
   if (common.enable === false) return { ok: false, key: "off" };
   if (health) {
     switch (health.status) {
-      case "ready": return { ok: true, key: "connected" };
-      case "reconnecting": return { ok: true, key: "reconnecting" };
-      case "failed": return { ok: false, key: "error" };
+      case "ready":
+        return { ok: true, key: "connected" };
+      case "reconnecting":
+        return { ok: true, key: "reconnecting" };
+      case "failed":
+        return { ok: false, key: "error" };
     }
   }
   // 离线兜底(健康快照未达):沿用旧逻辑
-  if (common.connected === false || textValue(common.lastSyncError)) return { ok: false, key: "error" };
+  if (common.connected === false || textValue(common.lastSyncError))
+    return { ok: false, key: "error" };
   return { ok: true, key: "connected" };
 }
 
@@ -178,7 +191,9 @@ function McpServerEditor({
   const sandboxMessage = sandboxActive
     ? sandbox.mechanism === "container_mounts"
       ? t("settings:mcp.server.sandbox_container")
-      : t("settings:mcp.server.sandbox_active")
+      : sandbox.mechanism === "linux_landlock"
+        ? t("settings:mcp.server.sandbox_linux")
+        : t("settings:mcp.server.sandbox_active")
     : sandboxOn
       ? t("settings:mcp.server.sandbox_pending")
       : t("settings:mcp.server.sandbox_off");
@@ -208,13 +223,19 @@ function McpServerEditor({
           ...currentCommon,
           headers: isStdioDraft
             ? []
-            : toMcpHeaderPairs(headersRef.current.map((item) => ({ name: item.key, value: item.value }))),
+            : toMcpHeaderPairs(
+                headersRef.current.map((item) => ({ name: item.key, value: item.value })),
+              ),
         },
       };
       if (isStdioDraft) {
-        payload.env = toMcpHeaderPairs(envRef.current.map((item) => ({ name: item.key, value: item.value })));
+        payload.env = toMcpHeaderPairs(
+          envRef.current.map((item) => ({ name: item.key, value: item.value })),
+        );
         // 一行一个参数；空行/纯空白行不落盘（否则 spawn 会真的收到空参数）。
-        payload.args = argsOf(currentDraft).map((arg) => arg.trim()).filter(Boolean);
+        payload.args = argsOf(currentDraft)
+          .map((arg) => arg.trim())
+          .filter(Boolean);
       }
       const result = await api.post<{ server: Record<string, unknown> }>(
         "settings/mcp-server/detail",
@@ -304,8 +325,7 @@ function McpServerEditor({
           lastSyncAt: serverCommon.lastSyncAt ?? prevCommon.lastSyncAt,
           lastSyncError: serverCommon.lastSyncError ?? prevCommon.lastSyncError,
           connected: serverCommon.connected ?? prevCommon.connected,
-          enable:
-            serverCommon.enable !== undefined ? serverCommon.enable : prevCommon.enable,
+          enable: serverCommon.enable !== undefined ? serverCommon.enable : prevCommon.enable,
         },
       };
     });
@@ -363,7 +383,8 @@ function McpServerEditor({
     }
   };
   const clearOAuth = async () => {
-    if (!(await confirmDialog({ title: t("settings:mcp.oauth.clear_confirm"), danger: true }))) return;
+    if (!(await confirmDialog({ title: t("settings:mcp.oauth.clear_confirm"), danger: true })))
+      return;
     try {
       await api.post("settings/mcp-server/oauth/clear", { serverId: String(draft.id) });
       await pullSettings(onSettings);
@@ -375,7 +396,8 @@ function McpServerEditor({
   // 删除收口到列表行(右键/悬停「⋯」):按目标行 id 删,不再依赖右侧草稿。
   const removeServerById = async (targetId: string) => {
     if (!targetId) return;
-    if (!(await confirmDialog({ title: t("settings:mcp.server.delete_confirm"), danger: true }))) return;
+    if (!(await confirmDialog({ title: t("settings:mcp.server.delete_confirm"), danger: true })))
+      return;
     // 防复活:仅当删的是正在编辑的那条才 discard(丢脏编辑+等在飞保存,DELETE 不与迟到 POST 乱序,复审 F1)
     const removingActive = String(draft.id) === targetId;
     if (removingActive) await autosave.discard();
@@ -409,7 +431,10 @@ function McpServerEditor({
       id: createId(),
       commonOptions: {
         ...sourceCommon,
-        name: copyItemName(mcpName(target, t("settings:mcp.server.default_name")), new Set(servers.map((item) => mcpName(item, t("settings:mcp.server.default_name"))))),
+        name: copyItemName(
+          mcpName(target, t("settings:mcp.server.default_name")),
+          new Set(servers.map((item) => mcpName(item, t("settings:mcp.server.default_name")))),
+        ),
         oauth: null,
         connected: false,
         lastSyncAt: null,
@@ -417,13 +442,22 @@ function McpServerEditor({
       },
     } as Record<string, unknown>;
     try {
-      const result = await api.post<{ server: Record<string, unknown> }>("settings/mcp-server/detail", next);
+      const result = await api.post<{ server: Record<string, unknown> }>(
+        "settings/mcp-server/detail",
+        next,
+      );
       await pullSettings(onSettings);
       setSelectedId(String(result.server.id));
       setDraft(clone(result.server));
       setHeaders(headersOf(result.server.commonOptions));
       setEnvPairs(envOf(result.server));
-      toast.success(t("settings:mcp.server.copied", { name: textValue((result.server.commonOptions as Record<string, unknown> | undefined)?.name) }));
+      toast.success(
+        t("settings:mcp.server.copied", {
+          name: textValue(
+            (result.server.commonOptions as Record<string, unknown> | undefined)?.name,
+          ),
+        }),
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("settings:mcp.server.copy_failed"));
     }
@@ -553,8 +587,16 @@ function McpServerEditor({
             titlePlaceholder={t("settings:mcp.server.default_name")}
             titleLabel={t("settings:mcp.name")}
             // 内置服务器的名字来自注册表，改名会在下一次装载被冲掉，索性不给编辑入口。
-            onTitleCommit={isBuiltin ? undefined : (name) => patchDraft({ ...draft, commonOptions: { ...common, name } })}
-            description={isBuiltin ? t("settings:mcp.builtin.detail_desc") : t("settings:mcp.server.detail_desc")}
+            onTitleCommit={
+              isBuiltin
+                ? undefined
+                : (name) => patchDraft({ ...draft, commonOptions: { ...common, name } })
+            }
+            description={
+              isBuiltin
+                ? t("settings:mcp.builtin.detail_desc")
+                : t("settings:mcp.server.detail_desc")
+            }
             action={
               <LabeledSwitch
                 label={t("settings:mcp.enabled")}
@@ -565,8 +607,14 @@ function McpServerEditor({
           />
 
           <SettingsGroup title={t("settings:mcp.connection_title")} fields>
-            <SettingsField label={t("settings:mcp.requires_workspace")} hint={t("settings:mcp.requires_workspace_hint")}>
-              <Switch checked={draft.requiresWorkspace === true} onCheckedChange={(checked)=>patchDraft({...draft,requiresWorkspace:checked})}/>
+            <SettingsField
+              label={t("settings:mcp.requires_workspace")}
+              hint={t("settings:mcp.requires_workspace_hint")}
+            >
+              <Switch
+                checked={draft.requiresWorkspace === true}
+                onCheckedChange={(checked) => patchDraft({ ...draft, requiresWorkspace: checked })}
+              />
             </SettingsField>
             {isBuiltin ? (
               // 进程内传输：没有地址、没有子进程、没有授权，唯一的变量就是开关。
@@ -577,7 +625,10 @@ function McpServerEditor({
                 <Notice tone="info">{t("settings:mcp.builtin.notice")}</Notice>
               </>
             ) : (
-              <SettingsField label={t("settings:mcp.transport")} hint={t("settings:mcp.transport_desc")}>
+              <SettingsField
+                label={t("settings:mcp.transport")}
+                hint={t("settings:mcp.transport_desc")}
+              >
                 <SegmentedControl
                   items={[
                     { value: "streamable_http", label: t("settings:mcp.transport_http") },
@@ -590,7 +641,10 @@ function McpServerEditor({
             )}
             {isStdio ? (
               <>
-                <SettingsField label={t("settings:mcp.server.command")} hint={t("settings:mcp.server.command_desc")}>
+                <SettingsField
+                  label={t("settings:mcp.server.command")}
+                  hint={t("settings:mcp.server.command_desc")}
+                >
                   <Input
                     value={textValue(draft.command)}
                     onChange={(event) => patchDraft({ ...draft, command: event.target.value })}
@@ -598,16 +652,24 @@ function McpServerEditor({
                     className="font-mono"
                   />
                 </SettingsField>
-                <SettingsField label={t("settings:mcp.server.args")} hint={t("settings:mcp.server.args_desc")}>
+                <SettingsField
+                  label={t("settings:mcp.server.args")}
+                  hint={t("settings:mcp.server.args_desc")}
+                >
                   <Textarea
                     value={argsOf(draft).join("\n")}
-                    onChange={(event) => patchDraft({ ...draft, args: event.target.value.split("\n") })}
+                    onChange={(event) =>
+                      patchDraft({ ...draft, args: event.target.value.split("\n") })
+                    }
                     placeholder={t("settings:mcp.server.args_placeholder")}
                     className="min-h-20 font-mono"
                     spellCheck={false}
                   />
                 </SettingsField>
-                <SettingsField label={t("settings:mcp.server.cwd")} hint={t("settings:mcp.server.cwd_desc")}>
+                <SettingsField
+                  label={t("settings:mcp.server.cwd")}
+                  hint={t("settings:mcp.server.cwd_desc")}
+                >
                   <Input
                     value={textValue(draft.cwd)}
                     onChange={(event) => patchDraft({ ...draft, cwd: event.target.value })}
@@ -617,7 +679,9 @@ function McpServerEditor({
                 </SettingsField>
                 {/* 沙盒机制提示：本地服务器由本机进程启动，受限档下是低完整性进程——写自身
                     数据目录失败时，用户要能在这里直接读到原因和出路，而不是去猜权限问题。 */}
-                <Notice tone={sandboxOn && !sandboxActive ? "warning" : "info"}>{sandboxMessage}</Notice>
+                <Notice tone={sandboxOn && !sandboxActive ? "warning" : "info"}>
+                  {sandboxMessage}
+                </Notice>
                 {/* 例外声明：服务器自己的数据目录（向量库、模型缓存等）在沙盒边界外，
                     用户显式填在这里；启动时由 Medium 准备进程标为 Low，重启后生效。 */}
                 <SettingsField
@@ -629,7 +693,10 @@ function McpServerEditor({
                     onChange={(event) =>
                       patchDraft({
                         ...draft,
-                        sandboxWritableDirs: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean),
+                        sandboxWritableDirs: event.target.value
+                          .split("\n")
+                          .map((line) => line.trim())
+                          .filter(Boolean),
                       })
                     }
                     placeholder={t("settings:mcp.server.sandbox_dirs_placeholder")}
@@ -639,7 +706,10 @@ function McpServerEditor({
                 </SettingsField>
               </>
             ) : isBuiltin ? null : (
-              <SettingsField label={t("settings:mcp.server.url")} hint={t("settings:mcp.server.url_desc")}>
+              <SettingsField
+                label={t("settings:mcp.server.url")}
+                hint={t("settings:mcp.server.url_desc")}
+              >
                 <Input
                   value={textValue(draft.url)}
                   onChange={(event) => patchDraft({ ...draft, url: event.target.value })}
@@ -651,7 +721,13 @@ function McpServerEditor({
                 内置服务器不做健康判定（tools/list 在进程内，连不上这件事不存在）。 */}
             {!isBuiltin && serverEnabled && liveHealth ? (
               <Notice
-                tone={liveHealth.status === "ready" ? "success" : liveHealth.status === "reconnecting" ? "warning" : "danger"}
+                tone={
+                  liveHealth.status === "ready"
+                    ? "success"
+                    : liveHealth.status === "reconnecting"
+                      ? "warning"
+                      : "danger"
+                }
                 icon={
                   <span
                     className={cn(
@@ -669,10 +745,14 @@ function McpServerEditor({
                       disabled={reconnectBusy || oauthBusy}
                       // 首次 401 即直达授权流(对齐 APP 4ba5d79f):鉴权过期重连无意义,
                       // 直接打开浏览器重新授权;普通故障保持立即重连。
-                      onClick={() => void (liveHealth.kind === "auth_expired" ? startOAuth() : reconnectNow())}
+                      onClick={() =>
+                        void (liveHealth.kind === "auth_expired" ? startOAuth() : reconnectNow())
+                      }
                     >
                       {reconnectBusy || oauthBusy ? <Loader2 className="animate-spin" /> : null}
-                      {liveHealth.kind === "auth_expired" ? t("settings:mcp.oauth.reauthorize") : t("settings:mcp.health.reconnect_now")}
+                      {liveHealth.kind === "auth_expired"
+                        ? t("settings:mcp.oauth.reauthorize")
+                        : t("settings:mcp.health.reconnect_now")}
                     </Button>
                   ) : undefined
                 }
@@ -680,8 +760,13 @@ function McpServerEditor({
                 {liveHealth.status === "ready"
                   ? t("settings:mcp.health.ready")
                   : liveHealth.status === "reconnecting"
-                    ? t("settings:mcp.health.reconnecting", { attempt: liveHealth.attempt, max: liveHealth.maxAttempts })
-                    : t(`settings:mcp.health.kind_${liveHealth.kind}`, { defaultValue: liveHealth.message })}
+                    ? t("settings:mcp.health.reconnecting", {
+                        attempt: liveHealth.attempt,
+                        max: liveHealth.maxAttempts,
+                      })
+                    : t(`settings:mcp.health.kind_${liveHealth.kind}`, {
+                        defaultValue: liveHealth.message,
+                      })}
               </Notice>
             ) : null}
           </SettingsGroup>
@@ -692,7 +777,9 @@ function McpServerEditor({
               description={t("settings:mcp.oauth.desc")}
               action={
                 <StatusBadge tone={oauthAuthorized ? "success" : "neutral"}>
-                  {oauthAuthorized ? t("settings:mcp.oauth.authorized") : t("settings:mcp.oauth.not_authorized")}
+                  {oauthAuthorized
+                    ? t("settings:mcp.oauth.authorized")
+                    : t("settings:mcp.oauth.not_authorized")}
                 </StatusBadge>
               }
               fields
@@ -706,10 +793,18 @@ function McpServerEditor({
                   onClick={() => void startOAuth()}
                 >
                   {oauthBusy ? <Loader2 className="size-3.5 animate-spin" /> : null}
-                  {oauthAuthorized ? t("settings:mcp.oauth.reauthorize") : t("settings:mcp.oauth.authorize")}
+                  {oauthAuthorized
+                    ? t("settings:mcp.oauth.reauthorize")
+                    : t("settings:mcp.oauth.authorize")}
                 </Button>
                 {liveOauth ? (
-                  <Button type="button" size="sm" variant="ghost" disabled={oauthBusy} onClick={() => void clearOAuth()}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={oauthBusy}
+                    onClick={() => void clearOAuth()}
+                  >
                     {t("settings:mcp.oauth.clear")}
                   </Button>
                 ) : null}
@@ -731,9 +826,7 @@ function McpServerEditor({
             fields
           >
             {tools.length === 0 ? (
-              <SettingsEmpty>
-                {t("settings:mcp.server.tools_empty")}
-              </SettingsEmpty>
+              <SettingsEmpty>{t("settings:mcp.server.tools_empty")}</SettingsEmpty>
             ) : (
               // McpToolCard 镜像:行首 名称 + 需要审核 + 启用 + 展开;展开后是 markdown 描述与
               // 参数标签(对齐安卓 SettingMcpPage.kt:795-902,全部内联)。服务器总开关关闭时
@@ -756,7 +849,10 @@ function McpServerEditor({
                     : [];
                   const propertyEntries = Object.entries(properties);
                   return (
-                    <div key={`${name}_${index}`} className={cn("px-3 py-2", !serverEnabled && "opacity-60")}>
+                    <div
+                      key={`${name}_${index}`}
+                      className={cn("px-3 py-2", !serverEnabled && "opacity-60")}
+                    >
                       <div className="flex items-center gap-3">
                         <span className="min-w-0 flex-1 truncate text-sm font-medium" title={name}>
                           {name}
@@ -765,7 +861,9 @@ function McpServerEditor({
                           label={t("settings:mcp.server.needs_approval")}
                           checked={tool.needsApproval === true}
                           disabled={!serverEnabled}
-                          onCheckedChange={(checked) => updateToolAt(index, { needsApproval: checked })}
+                          onCheckedChange={(checked) =>
+                            updateToolAt(index, { needsApproval: checked })
+                          }
                         />
                         <ToolSwitch
                           label={t("settings:mcp.enabled")}
@@ -778,7 +876,11 @@ function McpServerEditor({
                           size="icon-xs"
                           variant="ghost"
                           aria-expanded={expanded}
-                          aria-label={expanded ? t("settings:mcp.server.collapse") : t("settings:mcp.server.expand")}
+                          aria-label={
+                            expanded
+                              ? t("settings:mcp.server.collapse")
+                              : t("settings:mcp.server.expand")
+                          }
                           onClick={() => setExpandedToolName(expanded ? null : name)}
                         >
                           <ExpandChevron expanded={expanded} />
@@ -800,7 +902,11 @@ function McpServerEditor({
                                     key={propName}
                                     tone={isRequired ? "brand" : "neutral"}
                                     className="font-mono font-normal"
-                                    title={isRequired ? `${propName} ${t("settings:mcp.param_required")}` : propName}
+                                    title={
+                                      isRequired
+                                        ? `${propName} ${t("settings:mcp.param_required")}`
+                                        : propName
+                                    }
                                   >
                                     {propName}
                                   </StatusBadge>
@@ -861,7 +967,9 @@ function McpServerEditor({
           ) : null}
 
           <SettingsDetailFooter
-            status={<AutosaveStatusRow status={autosave.status} onRetry={() => void autosave.saveNow()} />}
+            status={
+              <AutosaveStatusRow status={autosave.status} onRetry={() => void autosave.saveNow()} />
+            }
           />
         </SettingsStack>
       </div>
@@ -874,7 +982,9 @@ function McpServerEditor({
           </DialogHeader>
           {/* 导入的多是本地 stdio 配置：沙盒约束同样适用，开启/已生效时在导入前就说明。 */}
           {sandboxOn || sandboxActive ? (
-            <Notice tone={sandboxOn && !sandboxActive ? "warning" : "info"}>{sandboxMessage}</Notice>
+            <Notice tone={sandboxOn && !sandboxActive ? "warning" : "info"}>
+              {sandboxMessage}
+            </Notice>
           ) : null}
           <Textarea
             autoFocus
@@ -886,11 +996,24 @@ function McpServerEditor({
             aria-label={t("settings:mcp.import.title")}
           />
           <DialogFooter>
-            <Button type="button" variant="ghost" disabled={importBusy} onClick={() => setImportOpen(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={importBusy}
+              onClick={() => setImportOpen(false)}
+            >
               {t("common:confirm_dialog.cancel")}
             </Button>
-            <Button type="button" disabled={importBusy || !importText.trim()} onClick={() => void importServers()}>
-              {importBusy ? <Loader2 className="size-4 animate-spin" /> : <FileJson className="size-4" />}
+            <Button
+              type="button"
+              disabled={importBusy || !importText.trim()}
+              onClick={() => void importServers()}
+            >
+              {importBusy ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <FileJson className="size-4" />
+              )}
               {t("settings:mcp.import.button")}
             </Button>
           </DialogFooter>
@@ -900,12 +1023,16 @@ function McpServerEditor({
   );
 }
 
-function createMcpServer(transport: "streamable_http" | "stdio" = "streamable_http"): Record<string, unknown> {
+function createMcpServer(
+  transport: "streamable_http" | "stdio" = "streamable_http",
+): Record<string, unknown> {
   return {
     id: createId(),
     type: transport,
     url: "",
-    ...(transport === "stdio" ? { command: "", args: [], env: [], cwd: "", sandboxWritableDirs: [] } : {}),
+    ...(transport === "stdio"
+      ? { command: "", args: [], env: [], cwd: "", sandboxWritableDirs: [] }
+      : {}),
     commonOptions: { enable: true, name: "", headers: [], tools: [] },
   };
 }
