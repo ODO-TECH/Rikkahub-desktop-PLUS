@@ -1217,7 +1217,7 @@ function ChatInputInner({
                 onClick={() => {
                   void handleOptimize();
                 }}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+                className="toolbar-btn size-8 rounded-full text-[var(--ds-icon)] hover:text-foreground"
                 title={t("optimize.title")}
               >
                 {optimizing ? (
@@ -1312,11 +1312,12 @@ function ChatInputInner({
                 key={`${suggestion}-${index}`}
                 type="button"
                 disabled={!canUseQuickMessage}
-                className="inline-flex h-6 shrink-0 items-center rounded-full bg-[var(--ds-pill-bg)] px-2.5 text-xs font-medium text-[var(--ds-brand-primary)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+                className="ds-suggestion-chip"
                 onClick={() => {
                   handleSuggestionSelect(suggestion);
                 }}
               >
+                <Sparkles className="size-3 shrink-0 opacity-70" strokeWidth={1.9} />
                 {suggestion}
               </button>
             ))}

@@ -894,7 +894,7 @@ export function SettingsSplit({
       >
         <div
           className={cn(
-            "min-w-0 @2xl:border-r @2xl:border-[var(--ds-divider)] @2xl:pr-3",
+            "ds-glass-list min-w-0 @2xl:pr-3",
             scroll &&
               "@2xl:min-h-0 @2xl:overflow-y-auto @2xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
           )}

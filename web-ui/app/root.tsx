@@ -387,7 +387,9 @@ function AppContent() {
           串行动画(旧页淡出→新页淡入)必然穿越空白帧,在整页切换场景被感知为闪动;
           成熟桌面应用的主区域切换均为即时切换 —— React 单次提交内旧页换新页,
           不存在中间帧,是唯一确定性零闪的形态。 */}
-      <Outlet />
+      <div className="relative z-[1]">
+        <Outlet />
+      </div>
       {/* 设置模态挂在 Outlet 之后、全局确认框之前:同为 z-50 的 portal 按挂载先后叠放,
           分区里触发的确认框必须盖在设置模态之上。 */}
       <SettingsDialog />

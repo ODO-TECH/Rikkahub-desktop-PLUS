@@ -94,7 +94,7 @@ export function SettingsDialog() {
           event.preventDefault();
           active.focus({ preventScroll: true });
         }}
-        className="flex h-[min(720px,calc(100svh-48px))] w-[min(1060px,calc(100vw-32px))] max-w-none gap-0 overflow-hidden bg-[var(--ds-surface-200)] p-0 duration-(--ds-duration-fast) ease-(--ds-ease-swift) data-[state=closed]:zoom-out-[0.985] data-[state=open]:zoom-in-[0.985] sm:max-w-none motion-reduce:animate-none"
+        className="ds-glass-dialog ds-settings-surface flex h-[min(720px,calc(100svh-48px))] w-[min(1060px,calc(100vw-32px))] max-w-none gap-0 overflow-hidden p-0 duration-(--ds-duration-fast) ease-(--ds-ease-swift) data-[state=closed]:zoom-out-[0.985] data-[state=open]:zoom-in-[0.985] sm:max-w-none motion-reduce:animate-none"
         style={{
           // 居中基准 = 整视口(遮罩全屏覆盖后,面板不再从顶带下缘起算,回到标准视口居中)。
           // 居中偏移交给基础类的 translate-x/y-[-50%](tailwind v4 是独立 translate 属性,
@@ -120,7 +120,7 @@ function SettingsDialogBody() {
 
   return (
     <>
-      <aside className="flex w-56 shrink-0 flex-col bg-[var(--ds-surface-300)]">
+      <aside className="ds-glass-dialog-nav flex w-56 shrink-0 flex-col">
         <div
           className="flex shrink-0 select-none items-center gap-1.5 px-4 pt-4 pb-2"
           {...windowDragRegionProps()}

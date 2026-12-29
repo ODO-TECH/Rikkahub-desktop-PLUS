@@ -16,11 +16,14 @@ import {
   type ThemeMode,
   type UserTheme,
 } from "~/components/theme-provider";
-import { SettingsGroup, SettingsRows, SettingsStack } from "~/components/settings/shared";
+import {
+  SettingsGroup,
+  SettingsRows,
+  SettingsStack,
+} from "~/components/settings/shared";
 import { cn } from "~/lib/utils";
 
 const THEME_LABELS: Record<string, string> = {
-  default: "settings:theme.color_default",
   sakura: "settings:theme.color_sakura",
   ocean: "settings:theme.color_ocean",
   black: "settings:theme.color_black",
@@ -30,7 +33,6 @@ const THEME_LABELS: Record<string, string> = {
 
 // 主题色卡的两段预览色(底 / 主色),仅作辨识用,不参与真实主题变量计算。
 const THEME_PREVIEW: Record<string, [string, string]> = {
-  default: ["#f7f7f8", "#5b5bd6"],
   sakura: ["#fff5f8", "#e85d8a"],
   ocean: ["#f2f8fb", "#2f7fa3"],
   black: ["#141414", "#d4d4d4"],
@@ -86,6 +88,7 @@ export function ThemeSection() {
           onChange={setTheme}
         />
       </SettingsGroup>
+
 
       <SettingsGroup title={t("settings:theme.builtin_title")}>
         <div className="grid gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-3">

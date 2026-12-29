@@ -882,11 +882,11 @@ export const ConversationSidebar = React.memo(
                 6px 内边距,常态无阴影;卡面色是 --sidebar-module-card-bg 单一切换点
                 (app.css):显色=surface-400(恰比侧栏卡面 surface-300 深一档),未来
                 褪色只改那个变量为 transparent——形态保留,视觉退平。 */}
-            <div className="space-y-1 rounded-[var(--ds-radius-md)] bg-[var(--sidebar-module-card-bg)] p-1.5">
+            <div className="ds-sidebar-actions space-y-1 rounded-[var(--ds-radius-md)] bg-[var(--sidebar-module-card-bg)] p-1.5">
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-9 w-full justify-start gap-3 rounded-[var(--ds-radius-sm)] px-2 font-medium text-[13px] text-[var(--ds-text-primary)]"
+                className="ds-sidebar-new-chat h-9 w-full justify-start gap-3 rounded-[var(--ds-radius-sm)] px-2 font-medium text-[13px] text-[var(--ds-text-primary)]"
                 onClick={() => onCreateConversation?.(newConversationKind)}
               >
                 <Plus className="size-[18px] text-[var(--ds-icon)]" strokeWidth={1.75} />

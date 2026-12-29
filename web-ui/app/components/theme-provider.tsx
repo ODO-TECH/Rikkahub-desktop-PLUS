@@ -10,11 +10,10 @@ export type Theme = ThemeMode;
 // :root[data-theme="..."] / :root.dark[data-theme="..."] 变量块,再在这里登记,
 // 然后到 conversation-sidebar 的 COLOR_THEME_OPTIONS 加选项。
 export const BUILTIN_COLOR_THEMES: readonly string[] = [
-  "default",
+  "minimal",
   "sakura",
   "ocean",
   "black",
-  "minimal",
   "claude",
   "vermillion",
 ];
@@ -55,7 +54,7 @@ type ThemeProviderState = {
 
 const initialState: ThemeProviderState = {
   theme: "system",
-  colorTheme: "default",
+  colorTheme: "minimal",
   userThemes: [],
   setTheme: () => null,
   setColorTheme: () => null,
@@ -148,6 +147,8 @@ function sanitizeUserThemes(raw: unknown): UserTheme[] | null {
 // 归一化 colorTheme:兜底已删除的内置主题、旧版 "custom"、以及指向不存在用户主题的脏值。
 function resolveColorTheme(stored: unknown, userThemes: UserTheme[], fallback: ColorTheme): ColorTheme {
   if (typeof stored !== "string" || !stored) return fallback;
+  // 已移除的旧默认主题:统一迁移到新的默认主题 minimal
+  if (stored === "default") return "minimal";
   // 旧版固定槽 "custom" → 映射到迁移后的第一条用户主题
   if (stored === "custom") return userThemes[0]?.id ?? fallback;
   // 已移除的内置主题
@@ -256,7 +257,7 @@ async function persistDisplayPatch(patch: Partial<DisplaySetting>): Promise<bool
 export function ThemeProvider({
   children,
   defaultTheme = "system",
-  defaultColorTheme = "default",
+  defaultColorTheme = "minimal",
   storageKey = "vite-ui-theme",
   ...props
 }: ThemeProviderProps) {
@@ -441,7 +442,7 @@ export function ThemeProvider({
       const next = userThemes.filter((u) => u.id !== id);
       const patch: Partial<DisplaySetting> = { userThemes: next };
       // 删的恰好是当前主题 → 回退到默认,避免界面卡在一个已无 CSS 的作用域上
-      const nextColor = colorTheme === id ? "default" : colorTheme;
+    const nextColor = colorTheme === id ? "minimal" : colorTheme;
       if (nextColor !== colorTheme) patch.colorTheme = nextColor;
       setPrefs((prev) => ({ ...prev, userThemes: next, colorTheme: nextColor }));
       void persistDisplayPatch(patch);

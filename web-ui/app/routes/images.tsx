@@ -77,7 +77,7 @@ export default function ImagesPage() {
   }, []);
 
   return (
-    <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-svh flex-col overflow-hidden bg-transparent text-foreground">
       {isDesktop && (isTauriEnvironment() || !sidebarOpen) ? (
         // 顶带与对话工作区同源:品牌行坐在画布上,窗控贴右;侧栏浮卡自其下缘起。
         // Web 端无品牌行/窗控：侧栏展开时不渲染顶带，让内容顶到上面；仅收起侧栏时
@@ -125,7 +125,7 @@ export default function ImagesPage() {
                 // 与对话工作区左栏同款卡面:18px 圆角、sidebar 底色 + elevation 阴影,
                 // 左/下留画布边距;内部沿用 SidebarHeader/Group 的排版节奏。
                 className={cn(
-                  "flex h-full min-h-0 w-[16rem] shrink-0 flex-col overflow-hidden rounded-[18px]",
+                  "ds-glass-sidebar flex h-full min-h-0 w-[16rem] shrink-0 flex-col overflow-hidden rounded-[18px]",
                   "bg-sidebar text-sidebar-foreground shadow-[var(--ds-elevation-100)]",
                   "transition-transform duration-200 ease-linear",
                   !sidebarOpen && "-translate-x-[17rem]",
@@ -164,7 +164,7 @@ export default function ImagesPage() {
                 <SidebarContent className="min-h-0">
                   {/* 操作组复用工作区的「分组面板」配方:radius-md 卡面 + 6px 内边距。 */}
                   <SidebarGroup>
-                    <div className="space-y-1 rounded-[var(--ds-radius-md)] bg-[var(--sidebar-module-card-bg)] p-1.5">
+                    <div className="ds-sidebar-actions space-y-1 rounded-[var(--ds-radius-md)] bg-[var(--sidebar-module-card-bg)] p-1.5">
                       <Button
                         asChild
                         variant="ghost"
@@ -198,7 +198,7 @@ export default function ImagesPage() {
 
                   <SidebarGroup>
                     <SidebarGroupLabel>{t("media_studio.title")}</SidebarGroupLabel>
-                    <div className="rounded-[var(--ds-radius-md)] bg-[var(--sidebar-module-card-bg)] p-3">
+                    <div className="ds-sidebar-actions rounded-[var(--ds-radius-md)] bg-[var(--sidebar-module-card-bg)] p-3">
                       <p className="text-xs leading-relaxed text-muted-foreground">
                         {t("media_studio.description")}
                       </p>

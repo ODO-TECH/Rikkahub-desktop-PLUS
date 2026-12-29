@@ -116,7 +116,7 @@ function SettingsPage({
 
   if (!settings) {
     return (
-      <div className="flex h-svh flex-col overflow-hidden bg-background">
+      <div className="flex h-svh flex-col overflow-hidden bg-transparent">
         <WindowControlsBar className="mt-1.5 mr-2" data-app-titlebar="" />
         <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
           <Loader2 className="mr-2 size-4 animate-spin" />
@@ -131,12 +131,12 @@ function SettingsPage({
   const docked = SETTINGS_DOCKED_PAGES.has(pageKey);
 
   return (
-    <div className="flex h-svh overflow-hidden bg-background">
+    <div className="flex h-svh overflow-hidden bg-transparent">
       <aside
         data-sidebar-surface=""
         data-app-titlebar=""
         className={cn(
-          "w-full flex-col bg-sidebar text-sidebar-foreground",
+          "ds-glass-sidebar w-full flex-col bg-sidebar text-sidebar-foreground",
           contentOpen ? "hidden" : "flex",
         )}
       >
@@ -171,7 +171,7 @@ function SettingsPage({
       <div
         className={cn(
           "min-w-0 flex-1 flex-col bg-[var(--ds-surface-200)] text-foreground",
-          contentOpen ? "flex" : "hidden",
+          "ds-glass-pane ds-settings-surface min-w-0 flex-1 flex-col text-foreground",
         )}
       >
         <WindowControlsBar className="mt-1.5 mr-2" data-app-titlebar="" />

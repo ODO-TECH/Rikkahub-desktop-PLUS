@@ -454,7 +454,7 @@ function WorkbenchSide({
           style={{ width: Math.max(0, displayWidth - 16) }}
         >
           {panel ? (
-            <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-[18px] border border-black/[0.06] bg-sidebar shadow-[var(--ds-elevation-100)]">
+            <div className="ds-glass-sidebar flex h-full min-h-0 flex-col overflow-hidden rounded-[18px]">
               <WorkbenchHost
                 panel={panel}
                 onClose={onClose}
@@ -2703,7 +2703,7 @@ const ConversationPaneView = React.memo(function ConversationPaneView({
                 (activeWorkspace ? (
                   <WorkspaceEmptyState workspace={activeWorkspace} />
                 ) : (
-                  <div className="mb-6 text-center">
+                  <div className="mb-8 text-center">
                     <EmptyGreeting />
                   </div>
                 ))}
@@ -3435,7 +3435,7 @@ function ConversationsPageInner() {
   };
 
   return (
-    <div className="flex h-svh flex-col overflow-hidden bg-background">
+    <div className="flex h-svh flex-col overflow-hidden bg-transparent">
       {/* 顶带(用户产品决策):Logo 品牌行 + 窗口控制钮直接坐在画布上,不属于任何卡片;
           侧栏卡片自其下方(头像行)起。整带即窗口拖拽区,双击最大化行为不变。
           data-app-titlebar:窗口 chrome 的标记——设置模态遮罩从带下缘起算,模态打开时
@@ -3537,7 +3537,7 @@ function ConversationsPageInner() {
                   焦点页签经连接条与面板连体;底部圆角与 wrapper 的 18px 对齐。
                   分栏:面板内是 1..MAX_PANES 个会话列(同容器的二级窗格);工作台卡片
                   在组外与组并列,是左栏的镜像浮卡(见 WorkbenchSide)。 */}
-                    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[16px] rounded-b-[18px] bg-[var(--ds-surface-200)] shadow-[var(--ds-elevation-100)]">
+                    <div className="ds-glass-pane relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[16px] rounded-b-[18px]">
                       {!isMobile ? (
                         <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
                           {columns.map((column, index) => (
@@ -3630,7 +3630,7 @@ function ConversationsPageInner() {
                               </>
                             ) : null}
                           </div>
-                          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[16px] rounded-b-[18px] bg-[var(--ds-surface-200)] shadow-[var(--ds-elevation-100)]">
+                          <div className="ds-glass-pane relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[16px] rounded-b-[18px]">
                             <ResizablePanelGroup
                               orientation="horizontal"
                               className="min-h-0 flex-1"

@@ -1144,9 +1144,23 @@
 /* 工具条图标钮:输入卡底行的常驻底色钮(参考项目 .toolbar-btn) */
 .toolbar-btn {
   background-color: var(--ds-on-surface) !important;
+  transition:
+    background-color var(--ds-duration-slow) var(--ds-ease-soft),
+    color var(--ds-duration-slow) var(--ds-ease-soft),
+    transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.2s ease;
 }
 .toolbar-btn:hover {
   background-color: var(--ds-on-surface-active) !important;
+  transform: translateY(-1px);
+  box-shadow: none;
+}
+.toolbar-btn:active {
+  transform: scale(0.92);
+}
+.toolbar-btn:disabled:hover {
+  transform: none;
+  box-shadow: none;
 }
 
 /* 品牌色胶囊(权限模式/技能 pill) */
@@ -1162,11 +1176,40 @@
 
 /* 输入卡外壳:层叠环形阴影 + focus 抬升(参考项目 .chat-input-box) */
 .chat-input-box {
-  box-shadow: var(--ds-chat-composer-shadow);
-  transition: box-shadow var(--ds-motion-soft);
+  background-color: var(--app-glass-surface);
+  -webkit-backdrop-filter: blur(26px) saturate(1.35);
+  backdrop-filter: blur(26px) saturate(1.35);
+  box-shadow:
+    inset 0 0 0 1px var(--app-glass-border),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 2px 4px -1px color-mix(in srgb, var(--ds-brand-primary) 8%, transparent),
+    0 22px 48px -24px rgba(25, 52, 92, 0.34);
+  transition:
+    box-shadow var(--ds-motion-soft),
+    transform var(--ds-motion-soft),
+    background-color var(--ds-motion-soft);
+}
+.chat-input-box:hover {
+  background-color: var(--app-glass-surface-hover);
 }
 .chat-input-box:focus-within {
-  box-shadow: var(--ds-chat-composer-shadow-focus);
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ds-brand-primary) 28%, var(--app-glass-border)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 28px 60px -26px color-mix(in srgb, var(--ds-brand-primary) 45%, transparent);
+}
+.dark .chat-input-box {
+  box-shadow:
+    inset 0 0 0 1px var(--app-glass-border),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 52px -26px rgba(0, 0, 0, 0.8);
+}
+.dark .chat-input-box:focus-within {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ds-brand-primary) 36%, var(--app-glass-border)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 28px 60px -26px color-mix(in srgb, var(--ds-brand-primary) 34%, transparent);
 }
 
 /* 语音/发送动作钮:32px 圆钮,发送态品牌色填充,录音态展开(参考项目 .cpd-action-btn) */
@@ -1175,10 +1218,19 @@
     background-color var(--ds-duration-slow) var(--ds-ease-soft),
     color var(--ds-duration-slow) var(--ds-ease-soft),
     width var(--ds-duration-slow) var(--ds-ease-soft),
-    padding var(--ds-duration-slow) var(--ds-ease-soft);
+    padding var(--ds-duration-slow) var(--ds-ease-soft),
+    transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.25s ease,
+    filter 0.2s ease;
   overflow: hidden;
   white-space: nowrap;
   flex-shrink: 0;
+}
+.cpd-action-btn:not(:disabled):hover {
+  transform: translateY(-1px);
+}
+.cpd-action-btn:not(:disabled):active {
+  transform: scale(0.92);
 }
 .cpd-action-btn--idle,
 .cpd-action-btn--send {
@@ -1189,6 +1241,10 @@
 .cpd-action-btn--send {
   background-color: var(--ds-brand-primary) !important;
   color: var(--ds-brand-primary-text) !important;
+  box-shadow: none;
+}
+.cpd-action-btn--send:not(:disabled):hover {
+  filter: brightness(1.07);
 }
 .cpd-action-btn--recording {
   background-color: var(--destructive) !important;
@@ -1736,4 +1792,386 @@ body.rk-dragging-cursor * {
   --sidebar-border: #3A372F;
   --sidebar-ring: #E4906E;
   --radius: 0.75rem;
+}
+
+
+/* ===== 通透玻璃面板 =====
+   侧栏 / 主面板 / 输入卡 / 设置弹窗 / 工作台面板 / 浮层菜单统一半透明玻璃 + backdrop blur. */
+:root {
+  --app-glass-bg: color-mix(in srgb, var(--ds-surface-200) 42%, transparent);
+  --app-glass-sidebar-bg: color-mix(in srgb, var(--sidebar) 42%, transparent);
+  --app-glass-dialog-bg: color-mix(in srgb, var(--ds-surface-200) 86%, transparent);
+  --app-glass-nav-bg: color-mix(in srgb, var(--ds-surface-300) 68%, transparent);
+  --app-glass-list-bg: color-mix(in srgb, var(--sidebar) 70%, transparent);
+  --app-glass-card-bg: color-mix(in srgb, var(--ds-surface-100) 64%, transparent);
+  --app-glass-field-bg: color-mix(in srgb, var(--ds-surface-input) 74%, transparent);
+  --app-glass-border: rgba(255, 255, 255, 0.72);
+  --app-glass-border-soft: rgba(255, 255, 255, 0.42);
+  --app-glass-ring: rgba(30, 62, 105, 0.07);
+  --app-glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 1px 2px rgba(30, 62, 105, 0.04),
+    0 20px 48px -26px rgba(30, 62, 105, 0.28);
+  --app-glass-surface: color-mix(in srgb, var(--ds-surface-input) 68%, transparent);
+  --app-glass-surface-hover: color-mix(in srgb, var(--ds-surface-input) 78%, transparent);
+  --app-glass-chip-bg: color-mix(in srgb, var(--ds-surface-input) 54%, transparent);
+  --app-glass-chip-bg-hover: color-mix(in srgb, var(--ds-surface-input) 82%, transparent);
+  --app-hero-ink: color-mix(in srgb, var(--foreground) 78%, var(--primary));
+  --app-hero-accent: color-mix(in srgb, var(--primary) 82%, var(--foreground));
+}
+
+.dark {
+  --app-glass-bg: color-mix(in srgb, var(--ds-surface-200) 44%, transparent);
+  --app-glass-sidebar-bg: color-mix(in srgb, var(--sidebar) 42%, transparent);
+  --app-glass-dialog-bg: color-mix(in srgb, var(--ds-surface-200) 84%, transparent);
+  --app-glass-nav-bg: color-mix(in srgb, var(--ds-surface-300) 66%, transparent);
+  --app-glass-list-bg: color-mix(in srgb, var(--sidebar) 68%, transparent);
+  --app-glass-card-bg: color-mix(in srgb, var(--ds-surface-100) 62%, transparent);
+  --app-glass-field-bg: color-mix(in srgb, var(--ds-surface-input) 72%, transparent);
+  --app-glass-border: rgba(255, 255, 255, 0.11);
+  --app-glass-border-soft: rgba(255, 255, 255, 0.07);
+  --app-glass-ring: rgba(0, 0, 0, 0.3);
+  --app-glass-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 22px 52px -26px rgba(0, 0, 0, 0.64);
+  --app-glass-surface: color-mix(in srgb, var(--ds-surface-input) 66%, transparent);
+  --app-glass-surface-hover: color-mix(in srgb, var(--ds-surface-input) 78%, transparent);
+  --app-glass-chip-bg: rgba(255, 255, 255, 0.055);
+  --app-glass-chip-bg-hover: rgba(255, 255, 255, 0.1);
+}
+
+
+/* 玻璃浮卡:主面板 / 设置内容面 */
+.ds-glass-pane {
+  background-color: var(--app-glass-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(1.35);
+  backdrop-filter: blur(28px) saturate(1.35);
+  box-shadow: inset 0 0 0 1px var(--app-glass-border);
+}
+
+/* 侧栏卡 / 工作台浮卡:底色取自侧栏令牌,花色主题深侧栏同样通透 */
+.ds-glass-sidebar {
+  background-color: var(--app-glass-sidebar-bg);
+  -webkit-backdrop-filter: blur(26px) saturate(1.3);
+  backdrop-filter: blur(26px) saturate(1.3);
+  box-shadow: inset 0 0 0 1px var(--app-glass-border);
+}
+
+/* 设置模态(桌面端):半透明玻璃壳 + 玻璃左栏,背后压暗的会话仍能透出模糊光感 */
+.ds-glass-dialog {
+  background-color: var(--app-glass-dialog-bg);
+  -webkit-backdrop-filter: blur(32px) saturate(1.35);
+  backdrop-filter: blur(32px) saturate(1.35);
+  box-shadow:
+    inset 0 0 0 1px var(--app-glass-border),
+    inset 0 1px 0 var(--app-glass-border-soft);
+}
+
+.ds-glass-dialog-nav {
+  background-color: var(--app-glass-nav-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.3);
+  backdrop-filter: blur(24px) saturate(1.3);
+  box-shadow: inset -1px 0 0 var(--app-glass-border-soft);
+}
+
+/* 设置二级列表列:与弹窗左导航同级的侧栏卡,半透明 + 模糊 */
+.ds-glass-list {
+  background-color: var(--app-glass-list-bg);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  backdrop-filter: blur(22px) saturate(1.25);
+  border-radius: var(--ds-radius-lg);
+  box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
+}
+
+/* 浮层菜单/弹出面板:保持可读的同时透出背景光色 */
+.ds-menu,
+[data-slot="popover-content"],
+[data-slot="select-content"],
+[data-slot="dropdown-menu-content"] {
+  background-color: color-mix(in srgb, var(--ds-menu-bg) 84%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ds-glass-pane,
+  .ds-glass-sidebar {
+    background-color: color-mix(in srgb, var(--ds-surface-200) 92%, transparent);
+  }
+  .ds-glass-dialog {
+    background-color: color-mix(in srgb, var(--ds-surface-200) 96%, transparent);
+  }
+}
+
+.ds-sidebar-actions {
+  background: color-mix(in srgb, var(--sidebar-module-card-bg) 62%, transparent);
+  box-shadow: inset 0 0 0 1px var(--app-glass-ring);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.ds-sidebar-new-chat {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ds-brand-primary) 13%, transparent),
+    color-mix(in srgb, var(--ds-brand-primary) 5%, transparent)
+  );
+  color: var(--ds-brand-primary) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-brand-primary) 18%, transparent);
+  transition:
+    transform 0.2s var(--ds-ease-soft),
+    background 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.ds-sidebar-new-chat:hover {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ds-brand-primary) 18%, transparent),
+    color-mix(in srgb, var(--ds-brand-primary) 8%, transparent)
+  );
+  transform: translateY(-1px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-brand-primary) 24%, transparent);
+}
+
+.ds-sidebar-new-chat:active {
+  transform: scale(0.985);
+}
+
+.ds-sidebar-new-chat svg {
+  color: var(--ds-brand-primary) !important;
+}
+
+/* 首页空态问候:轻字重渐变标题 + 入场动画 */
+.ds-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.05rem;
+  animation: ds-hero-enter 0.75s cubic-bezier(0.22, 0.8, 0.26, 1) both;
+}
+
+.ds-hero-title {
+  margin: 0;
+  max-width: 46rem;
+  font-size: clamp(1.55rem, 2.4vw + 0.5rem, 2.6rem);
+  line-height: 1.32;
+  font-weight: 450;
+  letter-spacing: 0.035em;
+  text-wrap: balance;
+  color: var(--app-hero-ink);
+  background: linear-gradient(
+    102deg,
+    var(--app-hero-ink) 8%,
+    var(--app-hero-accent) 48%,
+    var(--app-hero-ink) 92%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: ds-hero-pan 16s ease-in-out infinite alternate;
+}
+
+@keyframes ds-hero-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes ds-hero-pan {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+/* 建议问题胶囊:通透玻璃小药丸 + 微抬升 */
+.ds-suggestion-chip {
+  display: inline-flex;
+  height: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--app-glass-border);
+  background-color: var(--app-glass-chip-bg);
+  padding: 0 0.8rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition:
+    transform 0.18s var(--ds-ease-soft),
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.ds-suggestion-chip:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background-color: var(--app-glass-chip-bg-hover);
+  border-color: color-mix(in srgb, var(--ds-brand-primary) 26%, var(--app-glass-border));
+  color: var(--ds-text-primary);
+  box-shadow: none;
+}
+
+.ds-suggestion-chip:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.ds-suggestion-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.dark .ds-suggestion-chip {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-hero,
+  .ds-hero-title {
+    animation: none !important;
+  }
+  .ds-sidebar-new-chat,
+  .ds-suggestion-chip {
+    transition: none !important;
+  }
+}
+
+/* 输入卡背景走玻璃令牌:组件层的 .chat-input-box 会被 Tailwind bg-[var(--ds-surface-input)] 工具类盖过,这里用无层规则收口 */
+.chat-input-box {
+  background-color: var(--app-glass-surface);
+}
+.chat-input-box:hover,
+.chat-input-box:focus-within {
+  background-color: var(--app-glass-surface-hover);
+}
+
+/* 设置二级界面统一玻璃:卡片/列表行/折叠块/输入控件半透明 + 模糊 */
+.ds-settings-surface :is(
+  [class~="bg-[var(--ds-on-surface)]"],
+  [class~="bg-[var(--ds-surface-100)]"],
+  [class~="bg-[var(--ds-surface-200)]"],
+  [class~="bg-[var(--ds-surface-300)]"],
+  [class~="bg-[var(--ds-surface-400)]"],
+  [class~="bg-[var(--ds-surface-input)]"],
+  [class~="bg-[var(--card)]"],
+  [class~="bg-background"],
+  [class~="bg-card"]
+) {
+  background-color: var(--app-glass-card-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+}
+
+.ds-settings-surface :is(
+  [class~="bg-[var(--ds-on-surface)]"],
+  [class~="bg-[var(--ds-surface-100)]"],
+  [class~="bg-[var(--ds-surface-200)]"],
+  [class~="bg-[var(--ds-surface-300)]"],
+  [class~="bg-[var(--ds-surface-400)]"],
+  [class~="bg-[var(--ds-surface-input)]"],
+  [class~="bg-[var(--card)]"],
+  [class~="bg-background"],
+  [class~="bg-card"]
+)[class*="rounded-"] {
+  box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
+}
+
+/* 选中的列表项/主题卡:主色淡染玻璃,保留选中态辨识度 */
+.ds-settings-surface [class~="bg-[var(--ds-on-surface-active)]"] {
+  background-color: color-mix(in srgb, var(--primary) 12%, var(--app-glass-card-bg));
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+}
+
+/* 仅有描边的折叠块/分组块同样改玻璃 */
+.ds-settings-surface :is(
+  [class~="border-[var(--ds-divider)]"][class~="rounded-[var(--ds-radius-md)]"],
+  [class~="border-[var(--ds-divider)]"][class~="rounded-[var(--ds-radius-lg)]"]
+) {
+  background-color: var(--app-glass-card-bg);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
+}
+
+/* 输入框/文本域/下拉触发:半透明玻璃底 + 柔和高光边 */
+.ds-settings-surface :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="select-trigger"]
+) {
+  background-color: var(--app-glass-field-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+  backdrop-filter: blur(14px) saturate(1.18);
+  box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
+}
+
+.ds-settings-surface :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="select-trigger"]
+):focus,
+.ds-settings-surface :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="select-trigger"]
+):focus-visible {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--primary) 42%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.dark .ds-settings-surface :is(
+  [class~="bg-[var(--ds-on-surface)]"],
+  [class~="bg-[var(--ds-surface-100)]"],
+  [class~="bg-[var(--ds-surface-200)]"],
+  [class~="bg-[var(--ds-surface-300)]"],
+  [class~="bg-[var(--ds-surface-400)]"],
+  [class~="bg-[var(--ds-surface-input)]"],
+  [class~="bg-[var(--card)]"],
+  [class~="bg-background"],
+  [class~="bg-card"]
+) {
+  background-color: var(--app-glass-card-bg);
+}
+
+/* 设置整页内容面使用与设置弹窗一致的较高不透明度token */
+.ds-glass-pane.ds-settings-surface {
+  background-color: var(--app-glass-dialog-bg);
+}
+
+/* 仅聊天输入框保留阴影与主色阴影,其它界面去除外投影 */
+[class~="shadow-xs"],
+[class~="shadow-sm"],
+[class~="shadow-md"],
+[class~="shadow-lg"],
+[class~="shadow-xl"],
+[class~="shadow-2xl"],
+[class~="shadow-card"],
+[class~="shadow-elevated"],
+[class~="shadow-strong"] {
+  box-shadow: none !important;
 }
