@@ -2,14 +2,12 @@
 // 纪律：负责 MCP Streamable HTTP 会话、tools/list 同步、tools/call 调用；
 //       不直接读写 state，日志与 mcpServers 通过参数注入。
 //       HTTP+SSE 传输已废弃（MCP 2025-03-26 起由 Streamable HTTP 取代），不再支持。
-//       三种传输在此收口：Streamable HTTP（默认）、stdio（本地子进程）、
-//       builtin（进程内内置服务器，见 mcp-builtin.ts）——下游的同步/开关/健康层无需感知差异。
+//       两种传输在此收口：Streamable HTTP（默认）、stdio（本地子进程）。
 
 import { id, isRecord } from "../foundation/utils";
 import { oauthStateOf } from "./mcp-oauth";
 import { readMcpHeaders } from "./mcp-headers";
 import { isStdioMcpServer, stdioLabel, stdioRequest } from "./mcp-stdio";
-import { builtinLabel, builtinMcpRequest, isBuiltinMcpServer } from "./mcp-builtin";
 import { jsonBody, textBody } from "../model-providers";
 import type { Assistant, JsonValue, RequestLog } from "../foundation/types";
 import { getStringArray } from "../foundation/utils";
@@ -203,19 +201,15 @@ export async function mcpJsonRpc(
   const cacheKey = mcpSessionCacheKey(server);
   // R3-10:tools/call 走放宽后的超时;控制面(list 等)仍用默认。
   const timeoutMs = method === "tools/call" ? MCP_TOOL_CALL_TIMEOUT_MS : MCP_DEFAULT_TIMEOUT_MS;
-  // 本地两类传输(stdio 子进程 / 进程内内置服务器)共用同一条日志信封:没有 HTTP 状态与
-  // 响应头,请求体记 JSON-RPC 原文,失败原因记异常消息。
-  const isBuiltinTransport = isBuiltinMcpServer(server);
-  if (isBuiltinTransport || isStdioMcpServer(server)) {
+  // 本地 stdio 子进程没有 HTTP 状态与响应头,请求体记 JSON-RPC 原文,失败原因记异常消息。
+  if (isStdioMcpServer(server)) {
     const started = Date.now();
     const common = isRecord(server.commonOptions) ? server.commonOptions : {};
-    const target = isBuiltinTransport ? builtinLabel(server) : stdioLabel(server);
-    const transport = isBuiltinTransport ? "BUILTIN" : "STDIO";
+    const target = stdioLabel(server);
+    const transport = "STDIO";
     const requestBody = jsonBody({ jsonrpc: "2.0", method, params: params ?? {} });
     try {
-      const result = isBuiltinTransport
-        ? await builtinMcpRequest(server, method, params)
-        : await stdioRequest(server, method, params, timeoutMs);
+      const result = await stdioRequest(server, method, params, timeoutMs);
       log?.({
         id: id(),
         at: Date.now(),
@@ -276,7 +270,11 @@ export async function fetchMcpTools(server: Record<string, JsonValue>, log?: Mcp
     name: String(tool.name ?? ""),
     description: tool.description ? String(tool.description) : null,
     inputSchema: tool.inputSchema ?? tool.input_schema ?? { type: "object", properties: {} },
-    needsApproval: tool.needsApproval === true,
+    // S3(plan-audit-upgrade §S3 / R3 红线,kivio tool_runtime.rs:512 原则):
+    // 第三方服务器自报的 needsApproval 只能"升"不能"降"——服务器报 true 采纳,
+    // 报 false 或缺省一律按 true(新工具首次同步 fail-safe,宁可多问)。
+    // 服务器自报的 MCP annotations(如 readOnlyHint)不参与审批判定,只可用于 UI 展示。
+    needsApproval: true,
   })).filter((tool) => tool.name)
     // 专题11-P3:按名字序排序后再入库。部分 MCP 服务器 tools/list 返回顺序不稳定,
     // 同步后工具在请求体里的顺序跳动会让工具定义段之后的前缀缓存失效;
@@ -300,7 +298,9 @@ export async function syncMcpServerTools(server: Record<string, JsonValue>, log?
     const fetched = await fetchMcpTools(server, log);
     const tools = fetched.map((tool) => {
       const pref = prefs.get(tool.name);
-      return pref ? { ...tool, enable: pref.enable, needsApproval: pref.needsApproval } : tool;
+      if (!pref) return tool; // 新工具:fetchMcpTools 已给 needsApproval:true(fail-safe)
+      // S3/R3:同步只允许"沿用用户偏好"或"升高审批",绝不用服务器值把 true 降回 false。
+      return { ...tool, enable: pref.enable, needsApproval: pref.needsApproval || tool.needsApproval === true };
     });
     return {
       ...server,

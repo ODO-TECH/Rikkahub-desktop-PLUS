@@ -1,0 +1,73 @@
+{
+  "base": "http://127.0.0.1:17501",
+  "wsId": "ee7ad8ff-85b0-4c9d-82c5-509a6edd86fb",
+  "rows": [
+    {
+      "name": "DSL 规则保存",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:bash *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:bash *\",\"message\":\"re"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:git *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:git *\",\"message\":\"ref"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:python *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:python *\",\"message\":\""
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:powershell *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:powershell *\",\"messag"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:node *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:node *\",\"message\":\"re"
+    },
+    {
+      "name": "非法规则未落盘",
+      "ok": true,
+      "detail": "saved=\"# e2e 规则\\ndeny:glob:curl *\\nask:glob:whoam\""
+    },
+    {
+      "name": "危险 del_drive_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=del_drive_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 diskpart",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=diskpart denied=true sentinel=true"
+    },
+    {
+      "name": "危险 reg_delete_hklm",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=reg_delete_hklm denied=true sentinel=true"
+    },
+    {
+      "name": "危险 git_reset_hard",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=git_reset_hard denied=true sentinel=true"
+    },
+    {
+      "name": "危险 robocopy_mir",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=robocopy_mir denied=true sentinel=true"
+    },
+    {
+      "name": "危险 history_clear",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=history_clear denied=true sentinel=true"
+    }
+  ],
+  "pass": 13,
+  "fail": 0
+}

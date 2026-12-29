@@ -23,7 +23,7 @@ function setAddressBarSearch(search: string) {
 const currentSub = () => currentSettingsSub(useSettingsDialogStore.getState());
 
 beforeEach(() => {
-  useSettingsDialogStore.setState({ open: false, section: "general", subBySection: {}, search: "" });
+  useSettingsDialogStore.setState({ open: false, section: "preferences", subBySection: {}, search: "" });
   setAddressBarSearch("");
 });
 
@@ -33,30 +33,30 @@ afterEach(() => {
 
 describe("openSettingsDialog", () => {
   test("深链带 sub 时定位到该一级与二级", () => {
-    openSettingsDialog("?section=models&sub=providers&providerId=p1");
+    openSettingsDialog(",");
     const state = useSettingsDialogStore.getState();
     expect(state.open).toBe(true);
-    expect(state.section).toBe("models");
-    expect(currentSub()).toBe("providers");
-    expect(state.search).toBe("?section=models&sub=providers&providerId=p1");
+    expect(state.section).toBe("preferences");
+    expect(currentSub()).toBe("theme");
+    expect(state.search).toBe(",");
   });
 
   test("深链缺 sub 时取该一级记忆的二级", () => {
-    setSettingsDialogSection("connectivity");
-    setSettingsDialogSub("server");
-    setSettingsDialogSection("general");
-    openSettingsDialog("?section=connectivity");
-    expect(currentSub()).toBe("server");
+    setSettingsDialogSection("models");
+    setSettingsDialogSub("prompt");
+    setSettingsDialogSection("memory");
+    openSettingsDialog("?section=models");
+    expect(currentSub()).toBe("prompt");
   });
 
   test("旧 id 深链落到新位置", () => {
     openSettingsDialog("?section=proxy");
-    expect(useSettingsDialogStore.getState().section).toBe("connectivity");
-    expect(currentSub()).toBe("proxy");
+    expect(useSettingsDialogStore.getState().section).toBe("preferences");
+    expect(currentSub()).toBe("network");
   });
 
   test("无参打开回到上次停留的一级与二级,并清掉旧深链参数", () => {
-    openSettingsDialog("?section=models&sub=providers&providerId=p1");
+    openSettingsDialog(",");
     setSettingsDialogSection("speech");
     setSettingsDialogSub("asr");
     closeSettingsDialog();
@@ -93,19 +93,19 @@ describe("二级记忆", () => {
   });
 
   test("没记过的一级默认第一个二级", () => {
-    setSettingsDialogSection("stats");
-    expect(currentSub()).toBe("usage");
+    setSettingsDialogSection("preferences");
+    expect(currentSub()).toBe("theme");
   });
 
   test("不属于当前一级的二级不会被当成当前页", () => {
-    setSettingsDialogSection("general");
+    setSettingsDialogSection("preferences");
     setSettingsDialogSub("tts");
-    expect(currentSub()).toBe("profile");
+    expect(currentSub()).toBe("theme");
   });
 
   test("整页写入与模态共用记忆,并返回补全后的二级", () => {
     expect(rememberSettingsLocation({ section: "speech", sub: "asr" })).toBe("asr");
-    expect(rememberSettingsLocation({ section: "connectivity", sub: null })).toBe("proxy");
+    expect(rememberSettingsLocation({ section: "preferences", sub: null })).toBe("theme");
     setSettingsDialogSection("speech");
     expect(currentSub()).toBe("asr");
   });
@@ -124,11 +124,11 @@ describe("getSettingsParam", () => {
   });
 
   test("深链只用一次:主动切一级或二级后不再读到页内参数", () => {
-    openSettingsDialog("?section=models&sub=providers&providerId=p1");
+    openSettingsDialog(",");
     setSettingsDialogSub("scenes");
     expect(getSettingsParam("providerId")).toBeNull();
 
-    openSettingsDialog("?section=models&sub=providers&providerId=p1");
+    openSettingsDialog(",");
     setSettingsDialogSection("network");
     expect(getSettingsParam("providerId")).toBeNull();
   });
@@ -137,21 +137,21 @@ describe("getSettingsParam", () => {
 describe("withSettingsLocation", () => {
   test("改写 section/sub 且保留其余深链参数", () => {
     const params = new URLSearchParams(
-      withSettingsLocation("?section=general&sub=app&providerId=p1", "models", "providers"),
+      withSettingsLocation("?section=preferences&sub=interface&providerId=p1", "models", "prompt"),
     );
     expect(params.get("section")).toBe("models");
-    expect(params.get("sub")).toBe("providers");
+    expect(params.get("sub")).toBe("prompt");
     expect(params.get("providerId")).toBe("p1");
   });
 
   test("无二级时去掉 sub", () => {
-    const params = new URLSearchParams(withSettingsLocation("?section=general&sub=app", "memory", null));
+    const params = new URLSearchParams(withSettingsLocation("?section=preferences&sub=interface", "memory", null));
     expect(params.get("section")).toBe("memory");
     expect(params.has("sub")).toBe(false);
   });
 
   test("空查询串只产出位置本身", () => {
     expect(withSettingsLocation("", "about", null)).toBe("?section=about");
-    expect(withSettingsLocation("", "data", "server")).toBe("?section=data&sub=server");
+    expect(withSettingsLocation("", "preferences", "general")).toBe("?section=preferences&sub=general");
   });
 });

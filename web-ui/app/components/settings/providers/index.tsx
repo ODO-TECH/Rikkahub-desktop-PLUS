@@ -30,7 +30,7 @@ import { AutosaveStatusRow } from "~/components/settings/autosave-status";
 import { isBalanceResultPathValid } from "~/lib/json-expression";
 import { copyItemName } from "~/lib/copy-name";
 import { createId } from "~/lib/id";
-import { patchSettingsLocal, upsertById } from "~/lib/settings-patch";
+import { patchSettingsLocal } from "~/lib/settings-patch";
 import { openExternal } from "~/lib/external-link";
 import { DEFAULT_BASE_URLS, type ProviderKind } from "~/lib/provider-base-urls";
 import api from "~/services/api";
@@ -76,6 +76,7 @@ import {
 import { ProviderLoginPanel } from "~/components/settings/providers/login-panel";
 import { ProviderModelList } from "~/components/settings/providers/model-list";
 import { ProviderTestPanel } from "~/components/settings/providers/test-panel";
+import { ProviderIconPicker } from "~/components/settings/providers/icon-picker";
 
 export function ProvidersSection({
   settings,
@@ -283,10 +284,13 @@ export function ProvidersSection({
     const next = createProvider();
     next.name = t("settings:providers.custom_name");
     next.shortDescription = t("settings:providers.custom_desc");
-    await api.post("settings/provider", next);
-    patchSettingsLocal((current) => ({ providers: upsertById(current.providers, next) }));
-    setSelectedId(next.id);
-    toast.success(t("settings:providers.added"));
+   await api.post("settings/provider", next);
+   // 新建置顶(与后端一致):新供应商要在列表第一眼可见,不沉到长列表末尾。
+    // 先按 id 去掉:SSE 回推可能早于请求响应,快照里已有这一项,直接前置会重复。
+    patchSettingsLocal((current) => (
+      { providers: [next, ...current.providers.filter((item) => String(item.id) !== String(next.id))] }));
+   setSelectedId(next.id);
+   toast.success(t("settings:providers.added"));
   };
   // 复制供应商:克隆配置(新 id、「原名 (N)」序号后缀)。oauthStatus 是服务端安全视图、
   // authMode=oauth 行的凭据在服务端(前端不可见也带不走)——副本一律剥成普通 apiKey 形态,
@@ -304,10 +308,11 @@ export function ProvidersSection({
       testPassedAt: 0,
     };
     try {
-      await api.post("settings/provider", next);
-      patchSettingsLocal((current) => ({ providers: upsertById(current.providers, next) }));
-      setSelectedId(next.id);
-      toast.success(t("settings:providers.copied", { name: next.name }));
+     await api.post("settings/provider", next);
+      patchSettingsLocal((current) => (
+        { providers: [next, ...current.providers.filter((item) => String(item.id) !== String(next.id))] }));
+     setSelectedId(next.id);
+     toast.success(t("settings:providers.copied", { name: next.name }));
     } catch (error) {
       toast.error((error as Error).message || t("settings:providers.copy_failed"));
     }
@@ -464,7 +469,7 @@ export function ProvidersSection({
               }
             >
               <span className="grid min-w-0 grid-cols-[28px_10px_minmax(0,1fr)] items-center gap-2 text-left">
-                <AIIcon name={provider.name} size={24} className="justify-self-start" />
+                <AIIcon name={provider.name} icon={provider.icon} role="provider" size={24} className="justify-self-start" />
                 <span
                   className={`size-2 rounded-full ${provider.enabled ? "bg-success" : "bg-muted-foreground/40"}`}
                 />
@@ -532,6 +537,15 @@ export function ProvidersSection({
                 </SettingsField>
               </>
             ) : null}
+            <SettingsField label={t("settings:providers.icon_label")}>
+              <ProviderIconPicker
+                key={draft.id}
+                name={draft.name}
+                baseUrl={textValue(draft.baseUrl)}
+                icon={draft.icon}
+                onChange={(icon) => patchDraft({ icon })}
+              />
+            </SettingsField>
             {isOauth ? (
               // 登录态读 SSE 真值(selected)而非 draft:draft 只在切换供应商/登录态翻转时重对齐,
               // 用 draft 会让卡片在登出/登录后仍停留在旧状态。

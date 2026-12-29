@@ -104,8 +104,9 @@ export function mapKelivoAssistantFields(
 
 const KELIVO_PROVIDER_TYPES = new Set(["openai", "google", "claude"]);
 
-/** Kelivo ProviderConfig → RikkaHub Provider。existing 用于幂等合并：
- *  同 id/名字时保留 RikkaHub 模型 UUID，按 modelId 复用，避免每次同步生成新模型。 */
+/** Kelivo ProviderConfig → RikkaHub Provider。existing 仅由调用方按稳定键(kelivo:<key>)传入：
+ *  同 id 时保留 RikkaHub 模型 UUID，按 modelId 复用，避免每次同步生成新模型。
+ *  apiKey 策略：RikkaHub 已有非空凭据时绝不覆盖(备份里的主 Key 仅在本地为空时补入)。 */
 export function mapKelivoProvider(
   payload: Record<string, unknown>,
   providerKey: string,
@@ -162,7 +163,7 @@ export function mapKelivoProvider(
     type: KELIVO_PROVIDER_TYPES.has(type) ? type as Provider["type"] : existing?.type ?? "openai",
     enabled: payload.enabled !== false,
     builtIn: existing?.builtIn ?? false,
-    apiKey: kelivoText(payload.apiKey) || existing?.apiKey || "",
+    apiKey: existing && existing.apiKey.trim() ? existing.apiKey : kelivoText(payload.apiKey) || existing?.apiKey || "",
     baseUrl,
     chatCompletionsPath: kelivoText(payload.chatPath) || existing?.chatCompletionsPath || "/chat/completions",
     useResponseApi: payload.useResponseApi === true,

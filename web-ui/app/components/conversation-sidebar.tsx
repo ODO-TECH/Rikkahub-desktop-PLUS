@@ -12,10 +12,8 @@ import {
   Copy,
   Images,
   Languages,
-  Moon,
   MoreHorizontal,
   MoveRight,
-  Palette,
   ArrowUp,
   Pencil,
   Pin,
@@ -25,7 +23,6 @@ import {
   LogOut,
   Settings,
   Square,
-  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -81,14 +78,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "~/components/ui/context-menu";
-import {
-  useTheme,
-  type ColorTheme,
-  type CustomThemeCss,
-  type UserTheme,
-} from "~/components/theme-provider";
 import { ConversationSearchButton } from "~/components/conversation-search-button";
-import { CustomThemeDialog } from "~/components/custom-theme-dialog";
 import { useAssistantActions } from "~/hooks/use-assistant-actions";
 import { isDesktopViewport } from "~/hooks/use-mobile";
 import { getAssistantDisplayName } from "~/lib/display";
@@ -100,49 +90,6 @@ import { useConversationEngineStatus } from "~/stores/conversation-store";
 import { openSettingsDialog } from "~/stores/settings-dialog-store";
 import api from "~/services/api";
 import type { AssistantAvatar, AssistantProfile, AssistantTag, ConversationListDto } from "~/types";
-
-const COLOR_THEME_OPTIONS: Array<{
-  value: ColorTheme;
-  labelKey?: string;
-  label?: string;
-}> = [
-  {
-    value: "default",
-    labelKey: "color_default",
-  },
-  {
-    value: "mono",
-    labelKey: "color_mono",
-  },
-  {
-    value: "claude",
-    labelKey: "color_claude",
-  },
-  {
-    value: "claude-plus",
-    label: "Claude +",
-  },
-  {
-    value: "vermillion",
-    label: "Vermillion",
-  },
-  {
-    value: "amber-mono",
-    label: "Amber Mono",
-  },
-  {
-    value: "mx-brutalist",
-    label: "MX Brutalist",
-  },
-  {
-    value: "tiesen",
-    label: "Tiesen",
-  },
-  {
-    value: "vescrow",
-    label: "Vescrow",
-  },
-];
 
 const LANGUAGE_OPTIONS = [
   { value: "zh-CN", label: "简体中文" },
@@ -576,35 +523,6 @@ function resolveLanguage(language: string): (typeof LANGUAGE_OPTIONS)[number]["v
   return language.startsWith("zh") ? "zh-CN" : "en-US";
 }
 
-// 明暗切换(前端重构A1):自主副标题卡迁入侧栏底部,与主题色入口相邻。
-function ThemeModeToggle() {
-  const { theme, setTheme } = useTheme();
-  const { t } = useTranslation("page");
-  // "system" 先落成具体明暗,保证点击总是切到相反模式。
-  const isDark =
-    theme === "dark" ||
-    (theme === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      className="shrink-0 text-muted-foreground hover:text-foreground"
-      onClick={() => setTheme(isDark ? "light" : "dark")}
-      aria-label={
-        isDark ? t("conversations.theme_toggle.to_light") : t("conversations.theme_toggle.to_dark")
-      }
-      title={
-        isDark ? t("conversations.theme_toggle.to_light") : t("conversations.theme_toggle.to_dark")
-      }
-    >
-      {isDark ? <Moon className="size-4" /> : <Sun className="size-4" />}
-    </Button>
-  );
-}
-
 // 入口暂撤(前端重构A1,用户指示):Language 切换按钮不再挂在侧栏底部,组件与切换
 // 功能完整保留,计划未来落位设置页;export 避免未使用告警并供届时复用。
 export function LanguageSwitcher() {
@@ -678,22 +596,7 @@ export const ConversationSidebar = React.memo(
     // 否则选择器卸下时把焦点还给侧栏触发钮,会和刚打开的设置模态抢焦点。
     const [pendingSettingsSearch, setPendingSettingsSearch] = React.useState<string | null>(null);
     const { startCopyAssistant, removeAssistantById, copyDialog } = useAssistantActions();
-    const {
-      colorTheme,
-      setColorTheme,
-      userThemes,
-      addUserTheme,
-      updateUserTheme,
-      deleteUserTheme,
-    } = useTheme();
-
     const [pickerOpen, setPickerOpen] = React.useState(false);
-    const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
-    const [themeEditor, setThemeEditor] = React.useState<{
-      open: boolean;
-      mode: "create" | "edit";
-      editing: UserTheme | null;
-    }>({ open: false, mode: "create", editing: null });
     const [selectedTagIds, setSelectedTagIds] = React.useState<string[]>([]);
     const [switchingAssistantId, setSwitchingAssistantId] = React.useState<string | null>(null);
     const [switchError, setSwitchError] = React.useState<string | null>(null);
@@ -714,45 +617,6 @@ export const ConversationSidebar = React.memo(
       name: userName,
       avatar: userAvatar ?? { type: "dummy" },
     });
-
-    const currentColorThemeOption = COLOR_THEME_OPTIONS.find(
-      (option) => option.value === colorTheme,
-    );
-    const currentColorLabel = currentColorThemeOption
-      ? (currentColorThemeOption.label ??
-        t(`conversation_sidebar.${currentColorThemeOption.labelKey}`))
-      : (userThemes.find((ut) => ut.id === colorTheme)?.name ??
-        t("conversation_sidebar.color_default"));
-
-    const handleThemeEditorSave = React.useCallback(
-      ({ name, css }: { name: string; css: CustomThemeCss }) => {
-        if (themeEditor.mode === "edit" && themeEditor.editing) {
-          updateUserTheme(themeEditor.editing.id, { name, css });
-          toast.success(t("conversation_sidebar.theme_updated"));
-        } else {
-          const created = addUserTheme({ name, css });
-          setColorTheme(created.id);
-          toast.success(t("conversation_sidebar.theme_created"));
-        }
-      },
-      [addUserTheme, setColorTheme, themeEditor.editing, themeEditor.mode, updateUserTheme, t],
-    );
-
-    const openCreateTheme = React.useCallback(() => {
-      setThemeEditor({ open: true, mode: "create", editing: null });
-    }, []);
-
-    const openEditTheme = React.useCallback((userTheme: UserTheme) => {
-      setThemeEditor({ open: true, mode: "edit", editing: userTheme });
-    }, []);
-
-    const handleDeleteTheme = React.useCallback(
-      (id: string) => {
-        deleteUserTheme(id);
-        toast.success(t("conversation_sidebar.theme_deleted"));
-      },
-      [deleteUserTheme, t],
-    );
 
     const currentAssistant = React.useMemo(
       () =>
@@ -1340,14 +1204,6 @@ export const ConversationSidebar = React.memo(
           {/* 复制助手时「同时复制记忆」的询问框(与设置页同一份)。 */}
           {copyDialog}
 
-          <CustomThemeDialog
-            open={themeEditor.open}
-            onOpenChange={(open) => setThemeEditor((prev) => ({ ...prev, open }))}
-            mode={themeEditor.mode}
-            editing={themeEditor.editing}
-            onSave={handleThemeEditorSave}
-          />
-
           {/* 底栏:四个入口图标 + 署名并排。文字用 flex-1 占剩余宽度并截断,
               图标 shrink-0 不参与压缩——窄侧栏下不会互相挤压换行。 */}
           <div className="flex items-center gap-2">
@@ -1392,99 +1248,6 @@ export const ConversationSidebar = React.memo(
                 <Images className="size-4" />
               </Link>
             </Button>
-
-            <DropdownMenu open={themeMenuOpen} onOpenChange={setThemeMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
-                  type="button"
-                  aria-label={t("conversation_sidebar.theme_color_label", {
-                    label: currentColorLabel,
-                  })}
-                >
-                  <Palette className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-52" side="top" align="end">
-                <DropdownMenuLabel>{t("conversation_sidebar.theme_color")}</DropdownMenuLabel>
-                {COLOR_THEME_OPTIONS.map((option) => {
-                  const selected = option.value === colorTheme;
-                  return (
-                    <DropdownMenuItem
-                      key={option.value}
-                      onClick={() => {
-                        setColorTheme(option.value);
-                      }}
-                    >
-                      <span className="flex-1">
-                        {option.label ?? t(`conversation_sidebar.${option.labelKey}`)}
-                      </span>
-                      <Check className={selected ? "size-4" : "size-4 opacity-0"} />
-                    </DropdownMenuItem>
-                  );
-                })}
-
-                {userThemes.length > 0 ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuLabel>{t("conversation_sidebar.user_themes")}</DropdownMenuLabel>
-                    {userThemes.map((ut) => {
-                      const selected = ut.id === colorTheme;
-                      return (
-                        <div
-                          key={ut.id}
-                          role="menuitem"
-                          tabIndex={-1}
-                          className="group relative flex cursor-pointer items-center rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent focus:bg-accent"
-                          onClick={() => {
-                            setColorTheme(ut.id);
-                          }}
-                        >
-                          <span className="flex-1 truncate">{ut.name}</span>
-                          <Check className={selected ? "size-4" : "size-4 opacity-0"} />
-                          <span className="absolute right-1 flex items-center gap-0.5 rounded-sm bg-popover/80 px-1 opacity-0 transition-opacity group-hover:opacity-100">
-                            <button
-                              type="button"
-                              className="rounded p-1 text-muted-foreground hover:text-foreground"
-                              title={t("conversation_sidebar.edit_theme")}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setThemeMenuOpen(false);
-                                openEditTheme(ut);
-                              }}
-                            >
-                              <Pencil className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded p-1 text-muted-foreground hover:text-destructive"
-                              title={t("conversation_sidebar.delete_theme")}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setThemeMenuOpen(false);
-                                handleDeleteTheme(ut.id);
-                              }}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </button>
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </>
-                ) : null}
-
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={openCreateTheme}>
-                  <Plus className="size-4" />
-                  <span>{t("conversation_sidebar.new_custom_theme")}</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <ThemeModeToggle />
 
             <a
               href="https://github.com/ODO-TECH/Rikkahub-desktop-PLUS"

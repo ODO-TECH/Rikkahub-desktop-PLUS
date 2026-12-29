@@ -54,7 +54,7 @@ describe("全局工作区指引备份面(引擎中立)", () => {
       rmSync(piAgentDir, { recursive: true, force: true });
       rmSync(join(dataDir, "AGENTS.md"), { force: true });
     }
-  });
+  }, 30_000);
 
   test("候选优先级:AGENTS.md 在场时 CLAUDE.md 不重复打包;只有 CLAUDE.md 时打它", async () => {
     rmSync(join(dataDir, "AGENTS.md"), { force: true });

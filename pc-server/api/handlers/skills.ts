@@ -2,6 +2,7 @@
 // 纪律：纯搬迁自 server.ts routeApi()。
 
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { BUILTIN_MOEGIRL_SKILL_NAME, markBuiltinMoegirlSkillDeleted } from "../../tools/builtin-skills";
 import { join } from "node:path";
 import { state } from "../../persistence/json-store";
 import { defaultSkillContent, copySkillTree, listSkillFiles, listSkillsWithDiagnostics, parseSkillFrontmatter, readSkillContent, safeSkillDir, skillMetadataFromFile } from "../../tools/skills";
@@ -92,6 +93,7 @@ export async function handleSkillRoutes(request: Request, _url: URL, path: strin
     const dir = safeSkillDir(name);
     if (!dir || !existsSync(dir)) return error("Skill not found", 404);
     rmSync(dir, { recursive: true, force: true });
+    if (String(dir).endsWith(BUILTIN_MOEGIRL_SKILL_NAME)) markBuiltinMoegirlSkillDeleted();
     updateSettings({
       ...state.settings,
       assistants: state.settings.assistants.map((assistant) => ({

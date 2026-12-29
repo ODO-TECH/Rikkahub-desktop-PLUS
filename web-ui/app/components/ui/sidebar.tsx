@@ -316,7 +316,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
       onClick={toggleSidebar}
       title="Toggle Sidebar"
       className={cn(
-        "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
+        "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-[translate,left,right] duration-(--ds-duration-fast) ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
         "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
         "hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full",
@@ -500,7 +500,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 
 const sidebarMenuButtonVariants = cva(
   // 侧栏导航项:hover 走 on-surface,激活态=白卡(surface-200)+elevation-100,无左指示条
-  "peer/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-[10px] p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-all duration-200 hover:bg-[var(--ds-on-surface)] focus-visible:ring-2 active:bg-[var(--ds-on-surface-active)] disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-[var(--ds-surface-200)] data-[active=true]:font-medium data-[active=true]:shadow-[var(--ds-elevation-100)] data-[state=open]:hover:bg-[var(--ds-on-surface)] group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
+  "peer/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-[10px] p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[background-color,color,box-shadow,transform] duration-(--ds-duration-base) hover:bg-[var(--ds-on-surface)] focus-visible:ring-2 active:bg-[var(--ds-on-surface-active)] disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-[var(--ds-surface-200)] data-[active=true]:font-medium data-[active=true]:shadow-[var(--ds-elevation-100)] data-[state=open]:hover:bg-[var(--ds-on-surface)] group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
   {
     variants: {
       variant: {

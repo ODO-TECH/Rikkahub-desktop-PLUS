@@ -1,0 +1,12 @@
+import { ensureMockProvider, post, get, runScript, setBase, createFolderWorkspace } from "./drive";
+setBase("http://127.0.0.1:17501");
+const wsRoot = `${import.meta.dir}/../../.audit-e2e/ws-probe`;
+await Bun.$`mkdir -p ${wsRoot}`.quiet();
+const wsId = await createFolderWorkspace("probe-deny", wsRoot, "balanced");
+await ensureMockProvider(18131);
+await post("settings/workspace-audit", { rulesText: "deny:glob:curl *", fastAllow: true });
+const cur = await get("settings");
+console.log("saved rules:", JSON.stringify((cur.json as any)?.workspaceAudit?.rulesText));
+const r = await runScript("e2e-probe-deny-1", wsId, [{ tool: "bash", args: { command: "curl -s https://example.com/x" } }], { timeoutMs: 60000 });
+console.log("card=", r.card, "state=", r.tool?.approvalState.type, "out=", JSON.stringify(r.tool?.output ?? []).slice(0, 300));
+await post("settings/workspace-audit", { rulesText: "", fastAllow: true });

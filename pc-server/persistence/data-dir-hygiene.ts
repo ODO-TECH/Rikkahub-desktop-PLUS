@@ -16,16 +16,45 @@
 
 import { existsSync, readdirSync, rmSync, statSync, unlinkSync, type Dirent } from "node:fs";
 import { basename, join } from "node:path";
-import { dataDir, filesDir, memoryDir, piAgentDir, updatesCacheDir } from "../foundation/paths";
+import { dataDir, filesDir, memoryDir, piAgentDir, updatesCacheDir, wikiCacheDir } from "../foundation/paths";
 import { stagingDir } from "../foundation/platform";
 import { compareSemver } from "../foundation/utils";
 import { APP_VERSION } from "../updates/index";
 import { reportError } from "../observability/app-errors";
 import { MEMORY_FILE_SPLIT_MIGRATION, state } from "./json-store";
 import { collectReferencedFileIds } from "../backup/export";
-import { sweepWikiCache } from "../tools/mcp-builtin-moegirl";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const WIKI_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** 清理旧版内置 MCP wiki-cache 与内置萌百 skill 缓存目录里超龄(7 天)的 .json 缓存文件。
+ *  按文件 mtime 判龄，兼容新旧两种缓存格式({at} / {t})；不碰 .last-request 节拍文件。 */
+export function sweepWikiCache(now = Date.now()) {
+  let removed = 0;
+  for (const dir of [wikiCacheDir, join(dataDir, "cache", "moegirl-wiki")]) {
+    if (!existsSync(dir)) continue;
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      if (!name.endsWith(".json")) continue;
+      const file = join(dir, name);
+      try {
+        if (!statSync(file).isFile()) continue;
+        if (now - statSync(file).mtimeMs < WIKI_CACHE_MAX_AGE_MS) continue;
+        unlinkSync(file);
+        removed += 1;
+      } catch {
+        // 文件被占用或已删除：下次清理再试。
+      }
+    }
+  }
+  return removed;
+}
 const CORRUPT_MAX_AGE_MS = 30 * DAY_MS;
 const FOSSIL_MAX_AGE_MS = 30 * DAY_MS;
 /** dataDir/tmp 暂存的回收窗口。导出/导入可以跑几十分钟,24h 远大于任何活任务生命周期。 */

@@ -5,36 +5,39 @@
 // importAndroidConversations / backup/export.ts insertMemoriesIntoDb 的块注释。
 // 部分辅助暂经 ../server 导入，3.5 拆 api/ 时收敛。
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { writeExtractedTextSidecar } from "../files/index";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, sep } from "node:path";
 import { Database } from "bun:sqlite";
 import type { Assistant, AssistantMemory, Conversation, JsonValue, Message, MessageNode, MessagePart, PcWorkspaceRow, State, StoredFile } from "../foundation/types";
 import type { Settings } from "../foundation/types/settings";
 import type { BackupScope } from "../foundation/types/settings/storage-config";
 import { guessMimeFromExt, id, isRecord, mergeById, uniqueStrings } from "../foundation/utils";
-import { dataDir, filesDir, skillsDir, statePath } from "../foundation/paths";
+import { dataDir, filesDir, providerIconCacheDir, skillsDir, statePath } from "../foundation/paths";
+import { isValidCachedIconId } from "../assets/provider-icons";
 import { tempDir } from "../foundation/platform";
 import { CONVERSATIONS_SQLITE_MIGRATION, MEMORY_FILE_SPLIT_MIGRATION, saveState, setState, state } from "../persistence/json-store";
 import { GLOBAL_MEMORY_ID, memoryStore } from "../memory/index";
 import { invalidateContextSnapshots } from "../inference-engine/context-snapshots";
-import { clearConvDirtyState, DEFAULT_ASSISTANT_ID, getConversationsDb, loadAllConversationsFromDb, loadConversationNodesFromDb, resetConversationsDbTo, selectedConversationMessages, snapshotConversationsDbBeforeImport } from "../conversations";
+import { clearConvDirtyState, collectConversationReferencedFileIds, DEFAULT_ASSISTANT_ID, getConversationsDb, loadAllConversationsFromDb, loadConversationNodesFromDb, resetConversationsDbTo, selectedConversationMessages, snapshotConversationsDbBeforeImport } from "../conversations";
+import { releaseUnreferencedFileIds } from "../files/live-refs";
 import { findAssistant } from "../assistants";
 import { findModel } from "../model-providers";
 import { contextWindowFor } from "../model-providers/model-limits";
 import { modelsDevCache } from "../inference-engine/providers";
 import { conversationTokens } from "../inference-engine/context-budget";
 import { reportError } from "../observability/app-errors";
-import { hashFileSha256, rewriteAndroidFileUrlsDeep, rewritePcFileUrlsDeep } from "./file-refs";
+import { hashFileSha256, rewriteAndroidFileUrlsDeep, rewriteKelivoFileUrlsDeep, rewritePcFileUrlsDeep } from "./file-refs";
+import { KELIVO_ATTACHMENT_ROOTS } from "./file-refs";
 import { clearWorkingSet } from "../conversations/working-set";
 import { clearAllPendingBroadcasts } from "../api/sse";
 import { importSkills } from "../tools";
 import { ANDROID_AVATAR_TYPE_TO_PC, copyDirRecursive, PC_ONLY_DISPLAY_SETTING_FIELDS, rewriteAvatarsInSettings } from "./export";
 import { FULL_BACKUP_SCOPE } from "./export";
 import { broadcastList, broadcastSettings } from "../api/sse";
-import { defaultSettings } from "../app-config/defaults";
+import { defaultSettings, SUNSET_SEARCH_SERVICE_TYPES } from "../app-config/defaults";
 import { defaultAssistant } from "../assistants/index";
-import { FILE_DEDUP_MIGRATION, normalizeState, PROVIDER_REORDER_MIGRATION, PROVIDER_REORDER_MIGRATION_V2 } from "../persistence/state-load";
+import { applySingleDefaultAssistantMigration, FILE_DEDUP_MIGRATION, normalizeState, PROVIDER_REORDER_MIGRATION, PROVIDER_REORDER_MIGRATION_V2 } from "../persistence/state-load";
 import { awaitingApproval, compressing, generating } from "../conversations/generation-state";
 import { clearAllMessageQueues } from "../conversations/message-queue";
 import { clearAllSteeringChannels } from "../conversations/steering-channel";
@@ -72,6 +75,10 @@ export interface ImportReport {
   contextAudit?: ContextAuditEntry[];
   /** S9:备份声明但包里缺失的附件数(Kelivo asset_rows 指向不存在的 upload 文件)。 */
   filesMissing?: number;
+  /** Kelivo 备份里无法导入的附件引用数(不支持的 scheme/根目录/非普通文件)。 */
+  filesUnsupported?: number;
+  /** Kelivo 导入的逐项告警(多 API Key/OAuth 凭据等无法表达的形态)。 */
+  kelivoWarnings?: string[];
 }
 
 /** 导入体检的一条:这个会话接着聊要注入多少。overWindow 由目标助手模型的真实窗口判定,
@@ -194,6 +201,8 @@ export const PC_ONLY_SETTINGS_PRESERVED_ON_ANDROID_IMPORT = [
   "debugServer",
   "resultClip",
   "ptc",
+  // S4:用户审核规则文本(PC 工作区专属,安卓无对应字段)。
+  "workspaceAudit",
   // 凭据与外部接入
   "sshDevices",
   "imAccess",
@@ -268,6 +277,12 @@ export function buildImportWarnings(report: ImportReport): string[] {
   if ((report.filesMissing ?? 0) > 0) {
     warnings.push(`${report.filesMissing} 个附件在备份包里缺失（消息里保留原引用，不会静默删除）`);
   }
+  if ((report.filesUnsupported ?? 0) > 0) {
+    warnings.push(`${report.filesUnsupported} 个附件引用使用了不支持的来源或不是普通文件（已保留原引用）`);
+  }
+  for (const message of report.kelivoWarnings ?? []) {
+    if (message) warnings.push(message);
+  }
   // S5:体积体检——只提示,不改数据。超窗会话接着聊会一次注入全部历史。
   const over = (report.contextAudit ?? []).filter((entry) => entry.overWindow);
   if (over.length > 0) {
@@ -330,6 +345,81 @@ export function mergeKeyedCollectionById<T extends { id: string; apiKey?: unknow
       result.push(appItem);
     } else if (String(appItem.apiKey ?? "").trim() && !String(result[idx].apiKey ?? "").trim()) {
       result[idx] = appItem; // APP 有 key、PC 没有 → 用 APP
+    }
+  }
+  return result;
+}
+
+/**
+ * APP(Android 3.4.0+)账号订阅 → PC OAuth 预置供应商 UUID 映射。APP 的 chatgpt/grok 是独立
+ * 密封子类,携带移动端 OAuth 凭据与模型列表;桌面端对应的订阅入口是 openai-codex / xai
+ * 两个 OAuth 预置。导入时:不搬运移动端凭据(防消费单次轮转 refresh token),只把模型 UUID
+ * 合并进桌面预置行(保持未登录态),避免助手/会话引用的模型 UUID 断链。
+ */
+const ANDROID_ACCOUNT_PROVIDER_TO_PC_PRESET_ID: Readonly<Record<string, string>> = {
+  chatgpt: "98d0557b-0700-41e5-b1d6-ee875a53ae5a", // ChatGPT(Codex 订阅) — openai-codex
+  grok: "5ec4bda4-5511-4e86-9c3f-b08d37d23dc1", // Grok — xai
+};
+
+/** Android 3.4.0 默认内置的未配置空壳供应商(无 key、无模型):导入时直接跳过,不污染 PC 左栏。 */
+const ANDROID_DEFAULT_UNCONFIGURED_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  "66b91691-6ea3-43d5-9cbf-256adf719206", // 小力孩文游AI
+  "d8a0f36a-4b57-4d6d-9952-cf63bd2fc4e7", // Sean AI
+]);
+
+/** APP → PC 供应商合并:带 apiKey 的集合沿用 mergeKeyedCollectionById 的规则,另加两层
+ *  Android 3.4.0 兼容:① chatgpt/grok 账号订阅 → 桌面 OAuth 预置的模型 UUID 保真映射;
+ *  ② 默认内置未配置空壳跳过(免污染)。 */
+export function mergeAppProvidersIntoPc<T extends { id: string; type?: unknown; apiKey?: unknown; models?: unknown }>(
+  pcList: T[],
+  appList: T[],
+): T[] {
+  let result = mergeKeyedCollectionById(
+    pcList,
+    appList.filter((item) => {
+      if (!isRecord(item)) return true;
+      const rawType = String(item.type ?? "").trim().toLowerCase();
+      if (ANDROID_ACCOUNT_PROVIDER_TO_PC_PRESET_ID[rawType]) return false;
+      if (ANDROID_DEFAULT_UNCONFIGURED_PROVIDER_IDS.has(String(item.id ?? ""))) {
+        const hasKey = String(item.apiKey ?? "").trim() !== "";
+        const hasModels = Array.isArray(item.models) && item.models.length > 0;
+        if (!hasKey && !hasModels) return false;
+      }
+      return true;
+    }),
+  );
+  for (const raw of appList) {
+    if (!isRecord(raw)) continue;
+    const rawType = String(raw.type ?? "").trim().toLowerCase();
+    const mappedPresetId = ANDROID_ACCOUNT_PROVIDER_TO_PC_PRESET_ID[rawType];
+    if (!mappedPresetId) continue;
+    const rawModels = Array.isArray(raw.models) ? raw.models : [];
+    const usableModels = rawModels.filter(
+      (m): m is Record<string, JsonValue> =>
+        isRecord(m) && typeof m.id === "string" && m.id.trim() !== "" && typeof m.modelId === "string" && m.modelId.trim() !== "",
+    );
+    if (usableModels.length === 0) continue;
+    const targetIdx = result.findIndex((item) => item.id === mappedPresetId);
+    if (targetIdx >= 0) {
+      const existing = result[targetIdx]!;
+      const existingModels = Array.isArray(existing.models) ? [...(existing.models as Record<string, JsonValue>[])] : [];
+      const isSignedIn = (existing as { oauth?: unknown }).oauth != null;
+      for (const appModel of usableModels) {
+        if (existingModels.some((m) => isRecord(m) && m.id === appModel.id)) continue;
+        if (!isSignedIn) {
+          // 未登录的桌面预置:同上游 modelId 的占位模型直接升级成 APP 的 UUID(保持引用可达)
+          const sameModelIdx = existingModels.findIndex((m) => isRecord(m) && m.modelId === appModel.modelId);
+          if (sameModelIdx >= 0) {
+            existingModels[sameModelIdx] = { ...existingModels[sameModelIdx], ...appModel, id: appModel.id };
+            continue;
+          }
+        }
+        existingModels.push(appModel);
+      }
+      result = result.map((item, i) => (i === targetIdx ? ({ ...existing, models: existingModels } as T) : item));
+    } else {
+      // 桌面预置被用户删过(墓碑/手动删):不绕过删除意图重建供应商行,丢弃其模型引用。
+      continue;
     }
   }
   return result;
@@ -472,6 +562,7 @@ export function applyBackupPayload(body: { state?: Partial<State>; skills?: unkn
       }
     }
     finalizeConversationImport();
+    applySingleDefaultAssistantMigration(state);
     saveState();
     broadcastSettings();
     broadcastList();
@@ -590,6 +681,7 @@ function applyPcBackupFromExtractDir(extractDir: string, pcBackupPath: string): 
     // 旧备份携带的 pi-sessions/ 目录静默忽略(无消费方),启动卫生会清掉本机残留目录。
     importSkills((body as { skills?: unknown }).skills);
     importFontsDirIfPresent(extractDir);
+    importProviderIconsIfPresent(extractDir);
     importGlobalAgentsIfPresent(extractDir);
     // 批5:re-link 改为元数据驱动。旧实现按目录字母序重编号且不改写引用(id>9 时
     // '10.png'<'2.png',字母序≠id 序),恢复后消息附件/头像/画廊全面错位。现在:每条元数据
@@ -686,6 +778,7 @@ function applyPcBackupFromExtractDir(extractDir: string, pcBackupPath: string): 
       skillsImported = ((body as { skills?: unknown[] }).skills as unknown[]).length;
     }
     finalizeConversationImport();
+    applySingleDefaultAssistantMigration(state);
     saveState();
     broadcastSettings();
     broadcastList();
@@ -822,7 +915,10 @@ function applyAndroidOriginZipFromExtractDir(extractDir: string): { settingsImpo
         pcList: { type?: string; apiKey?: JsonValue; id: string }[],
         appList: { type?: string; apiKey?: JsonValue; id: string }[],
       ) => {
-        const result = [...pcList];
+        // 已废弃搜索引擎(rikkahub)两端都跳过:APP 旧备份里可能仍带着,不该再合入 PC。
+        const isSunset = (svc: { type?: string }) =>
+          SUNSET_SEARCH_SERVICE_TYPES.has(String(svc.type ?? "").trim().toLowerCase());
+        const result = [...pcList.filter((s) => !isSunset(s))];
         const typeToIdx = new Map<string, number>();
         result.forEach((s, i) => {
           const t = String(s.type ?? "");
@@ -830,6 +926,7 @@ function applyAndroidOriginZipFromExtractDir(extractDir: string): { settingsImpo
         });
         for (const appSvc of appList) {
           const t = String(appSvc.type ?? "");
+          if (t && isSunset(appSvc)) continue;
           if (!t) { result.push(appSvc); continue; }
           const idx = typeToIdx.get(t);
           if (idx === undefined) {
@@ -919,7 +1016,7 @@ function applyAndroidOriginZipFromExtractDir(extractDir: string): { settingsImpo
         selectedASRProviderId: pick("selectedASRProviderId"),
         selectedTTSProviderId: pick("selectedTTSProviderId"),
         assistantId: pick("assistantId"),
-        providers: mergeKeyedCollectionById(pc.providers ?? [], (Array.isArray(app.providers) ? app.providers : []) as { id: string }[]),
+        providers: mergeAppProvidersIntoPc(pc.providers ?? [], (Array.isArray(app.providers) ? app.providers : []) as { id: string }[]),
         searchServices: mergedSearchServices,
         searchServiceSelected: resolveSearchSelected(),
         asrProviders: mergeKeyedCollectionById(pc.asrProviders ?? [], (Array.isArray(app.asrProviders) ? app.asrProviders : []) as { id: string }[]),
@@ -1045,6 +1142,7 @@ function applyAndroidOriginZipFromExtractDir(extractDir: string): { settingsImpo
   }
 
   importFontsDirIfPresent(extractDir);
+  importMediaCreationDirIfPresent(extractDir);
 
   // Conversation history: Android stores them in a Room SQLite db (`rikka_hub.db`) with two
   // tables — ConversationEntity for metadata + message_node for the per-node messages array.
@@ -1081,6 +1179,7 @@ function applyAndroidOriginZipFromExtractDir(extractDir: string): { settingsImpo
   }
 
   finalizeConversationImport();
+  applySingleDefaultAssistantMigration(state, { androidImportGuardOnly: true });
   saveState();
   broadcastSettings();
   broadcastList();
@@ -1140,6 +1239,53 @@ function importFontsDirIfPresent(extractDir: string): void {
     console.log(`[import] fonts/ 透传 ${copied} 个文件`);
   } catch (err) {
     console.warn("[import] fonts/ 透传失败(不影响其他数据)", err);
+  }
+}
+
+/** 安卓 media_creation/ 不透明目录导入:原样拷回 dataDir/media_creation,跳过 .partial 与
+ *  符号链接,避免写入中文件/越界条目污染。 */
+function importMediaCreationDirIfPresent(extractDir: string): void {
+  const src = join(extractDir, "media_creation");
+  if (!existsSync(src)) return;
+  try {
+    const dest = join(dataDir, "media_creation");
+    const copyTree = (from: string, to: string): number => {
+      mkdirSync(to, { recursive: true });
+      let copied = 0;
+      for (const entry of readdirSync(from, { withFileTypes: true })) {
+        if (entry.name.endsWith(".partial")) continue;
+        const sp = join(from, entry.name);
+        const dp = join(to, entry.name);
+        if (entry.isSymbolicLink()) continue;
+        if (entry.isDirectory()) copied += copyTree(sp, dp);
+        else if (entry.isFile()) { copyFileSync(sp, dp); copied += 1; }
+      }
+      return copied;
+    };
+    const copied = copyTree(src, dest);
+    if (copied > 0) console.log(`[import] media_creation/ 保留 ${copied} 个文件`);
+  } catch (err) {
+    console.warn("[import] media_creation/ 导入失败(不影响其他数据)", err);
+  }
+}
+
+/** PC 备份里的 provider-icons/ 缓存图标恢复：只接受受控缓存 id 文件名，落到 dataDir/provider-icons。 */
+function importProviderIconsIfPresent(extractDir: string): void {
+  const src = join(extractDir, "provider-icons");
+  if (!existsSync(src)) return;
+  try {
+    mkdirSync(providerIconCacheDir, { recursive: true });
+    let copied = 0;
+    for (const entry of readdirSync(src)) {
+      if (!isValidCachedIconId(entry)) continue;
+      const source = join(src, entry);
+      if (!statSync(source).isFile()) continue;
+      copyFileSync(source, join(providerIconCacheDir, entry));
+      copied += 1;
+    }
+    if (copied > 0) console.log(`[import] provider-icons/ 恢复 ${copied} 个文件`);
+  } catch (err) {
+    console.warn("[import] provider-icons/ 恢复失败(不影响其他数据)", err);
   }
 }
 
@@ -1354,8 +1500,9 @@ function importAndroidConversations(extractDir: string, dbPath: string, androidF
 function isKelivoBackupDir(extractDir: string): boolean {
   try {
     const manifestPath = join(extractDir, "manifest.json");
-    if (!existsSync(manifestPath) || !existsSync(join(extractDir, "database", "kelivo.db"))) return false;
+    if (!existsSync(manifestPath)) return false;
     const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as Record<string, unknown>;
+    // settings-only 包没有 database/kelivo.db，只凭 manifest 格式识别。
     return manifest.format === "kelivo-backup";
   } catch {
     return false;
@@ -1375,6 +1522,9 @@ interface KelivoImportResult {
   skippedSearchTypes: string[];
   contextAudit: ContextAuditEntry[];
   settingsChanged: boolean;
+  multiKeyProviders: number;
+  oauthProviders: number;
+  warnings: string[];
 }
 
 /**
@@ -1397,15 +1547,55 @@ interface KelivoImportResult {
  *  返回映射的键同时包含 URI 里的编码段(asset_rows.path 的 /upload/<段>)与解码后的文件名,
  *  这样消息里 `kelivo-file:///upload/%E5%A6%84…` 与裸文件名两种写法都能命中。
  *  asset_rows 登记了但包里不存在的文件计入 filesMissing(引用保留,不静默删除)。 */
+/** Kelivo 附件落地(S9):白名单根目录 → PC 文件库,按 sha256 去重。
+ *  Kelivo 契约允许的根：upload/images/avatars/fonts/skills/workspaces/sessions。
+ *  安全：只接受根目录下的普通文件，拒绝符号链接、目录和越界 realpath；
+ *  asset_rows 里登记了但包里不存在的计入 filesMissing，不支持的 URI/异常条目计入 filesUnsupported。
+ *  返回映射的键同时包含 `<root>/<解码文件名>`、`<root>/<URI 编码段>` 与 asset_rows 别名，
+ *  upload 根额外保留裸文件名兼容旧调用。 */
 function importKelivoAssets(
   extractDir: string,
-  db: Database,
+  db: Database | null,
   report: ImportReport,
   onImported: () => void,
 ): Map<string, number> {
   const nameToId = new Map<string, number>();
-  const uploadDir = join(extractDir, "upload");
-  if (!existsSync(uploadDir)) return nameToId;
+  let extractReal = extractDir;
+  try { extractReal = realpathSync(extractDir); } catch { /* 保留原样用于包含检查 */ }
+  const diskEntries: Array<{ root: string; entry: string; srcPath: string; size: number }> = [];
+  const diskByKey = new Map<string, { root: string; entry: string; srcPath: string; size: number }>();
+  for (const root of KELIVO_ATTACHMENT_ROOTS) {
+    const rootDir = join(extractDir, root);
+    if (!existsSync(rootDir)) continue;
+    let rootReal: string;
+    try { rootReal = realpathSync(rootDir); } catch { report.filesUnsupported = (report.filesUnsupported ?? 0) + 1; continue; }
+    if (!rootReal.startsWith(extractReal + sep)) { report.filesUnsupported = (report.filesUnsupported ?? 0) + 1; continue; }
+    let dirents;
+    try { dirents = readdirSync(rootDir, { withFileTypes: true }); } catch { continue; }
+    for (const dirent of dirents) {
+      const entry = String(dirent.name);
+      if (!entry || entry === "." || entry === ".." || entry.includes("/") || entry.includes("\\")) {
+        report.filesUnsupported = (report.filesUnsupported ?? 0) + 1;
+        continue;
+      }
+      const srcPath = join(rootDir, entry);
+      let stats;
+      try { stats = lstatSync(srcPath); } catch { continue; }
+      if (stats.isSymbolicLink() || !stats.isFile()) {
+        report.filesUnsupported = (report.filesUnsupported ?? 0) + 1;
+        continue;
+      }
+      let realPath: string;
+      try { realPath = realpathSync(srcPath); } catch { report.filesUnsupported = (report.filesUnsupported ?? 0) + 1; continue; }
+      if (!realPath.startsWith(rootReal + sep)) {
+        report.filesUnsupported = (report.filesUnsupported ?? 0) + 1;
+        continue;
+      }
+      const item = { root, entry, srcPath: realPath, size: stats.size };
+      diskEntries.push(item);
+      diskByKey.set(`${root}/${entry}`, item);
+    }
+  }
   const existingByHash = new Map<string, number>();
   for (const file of state.files) {
     const path = file.path && existsSync(file.path) ? file.path : "";
@@ -1413,37 +1603,59 @@ function importKelivoAssets(
     const hash = hashFileSha256(path);
     if (hash) existingByHash.set(hash, file.id);
   }
-  // 声明集合:asset_rows 的 path/thumbnail(解码后的磁盘文件名)+ 指向它的原始编码段别名。
-  const diskEntries = new Set(readdirSync(uploadDir));
+  // 声明集合:asset_rows 的 path/thumbnail(按根目录+解码文件名归一化)+ 原始编码段别名。
+  const assetRootRe = new RegExp(`(?:^|[/\\\\])(${KELIVO_ATTACHMENT_ROOTS.join("|")})[/\\\\]([^/\\\\?#]+)`);
   const declared = new Set<string>();
   const aliases = new Map<string, Set<string>>();
-  try {
-    const rows = db.query("SELECT path, thumbnail_path FROM asset_rows").all() as Array<{ path?: string; thumbnail_path?: string | null }>;
-    for (const row of rows) {
-      for (const uri of [row.path, row.thumbnail_path]) {
-        const match = String(uri ?? "").match(/\/upload\/([^/?#]+)/);
-        if (!match?.[1]) continue;
-        const encoded = match[1];
-        let decoded = encoded;
-        try { decoded = decodeURIComponent(encoded); } catch { /* 保留原段 */ }
-        declared.add(decoded);
-        const set = aliases.get(decoded) ?? new Set<string>();
-        set.add(encoded);
-        aliases.set(decoded, set);
+  const unsupportedRefs = new Set<string>();
+  if (db) {
+    try {
+      const rows = db.query("SELECT path, thumbnail_path FROM asset_rows").all() as Array<{ path?: string; thumbnail_path?: string | null }>;
+      for (const row of rows) {
+        for (const uri of [row.path, row.thumbnail_path]) {
+          const raw = String(uri ?? "").trim();
+          if (!raw) continue;
+          if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^kelivo-file:\/\//i.test(raw)) {
+            unsupportedRefs.add(raw);
+            continue;
+          }
+          const match = raw.match(assetRootRe);
+          if (!match?.[1] || !match[2]) {
+            unsupportedRefs.add(raw);
+            continue;
+          }
+          const root = match[1].toLowerCase();
+          const encoded = match[2];
+          let decoded = encoded;
+          try { decoded = decodeURIComponent(encoded); } catch { /* 保留原段 */ }
+          if (!decoded || decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\")) {
+            unsupportedRefs.add(raw);
+            continue;
+          }
+          const key = `${root}/${decoded}`;
+          declared.add(key);
+          const set = aliases.get(key) ?? new Set<string>();
+          set.add(encoded);
+          aliases.set(key, set);
+        }
       }
+    } catch {
+      // 老版本没有 asset_rows:退化为扫目录(readdir 已取到)。
     }
-  } catch {
-    // 老版本没有 asset_rows:退化为扫目录(readdir 已取到)。
   }
+  if (unsupportedRefs.size > 0) report.filesUnsupported = (report.filesUnsupported ?? 0) + unsupportedRefs.size;
   // 缺失只按解码后的声明名统计一次(编码段与解码名是同一文件,不能重复计数)。
-  for (const name of declared) {
-    if (!diskEntries.has(name)) report.filesMissing = (report.filesMissing ?? 0) + 1;
+  for (const key of declared) {
+    if (!diskByKey.has(key)) report.filesMissing = (report.filesMissing ?? 0) + 1;
   }
   mkdirSync(filesDir, { recursive: true });
-  for (const entry of diskEntries) {
-    const srcPath = join(uploadDir, entry);
-    if (!existsSync(srcPath) || !statSync(srcPath).isFile()) continue;
-    const stats = statSync(srcPath);
+  const sortedEntries = [...diskEntries].sort((left, right) => {
+    const rootDelta = KELIVO_ATTACHMENT_ROOTS.indexOf(left.root as typeof KELIVO_ATTACHMENT_ROOTS[number])
+      - KELIVO_ATTACHMENT_ROOTS.indexOf(right.root as typeof KELIVO_ATTACHMENT_ROOTS[number]);
+    return rootDelta || left.entry.localeCompare(right.entry);
+  });
+  for (const item of sortedEntries) {
+    const { root, entry, srcPath, size } = item;
     const hash = hashFileSha256(srcPath);
     const existingId = hash ? existingByHash.get(hash) : undefined;
     let fileId: number;
@@ -1460,13 +1672,15 @@ function importKelivoAssets(
         path: targetPath,
         fileName: entry,
         mime: guessMimeFromExt(ext),
-        size: stats.size,
+        size,
       });
       if (hash) existingByHash.set(hash, fileId);
       onImported();
     }
-    nameToId.set(entry, fileId);
-    for (const alias of aliases.get(entry) ?? []) nameToId.set(alias, fileId);
+    nameToId.set(`${root}/${entry}`, fileId);
+    nameToId.set(`${root}/${encodeURIComponent(entry)}`, fileId);
+    for (const alias of aliases.get(`${root}/${entry}`) ?? []) nameToId.set(`${root}/${alias}`, fileId);
+    if (root === "upload") nameToId.set(entry, fileId);
   }
   return nameToId;
 }
@@ -1480,21 +1694,34 @@ function applyKelivoZipFromExtractDir(extractDir: string, options: KelivoSyncOpt
   snapshotStateJsonBeforeImport();
   const report = newImportReport();
   const dbPath = join(extractDir, "database", "kelivo.db");
-  // S9:附件落地先于会话导入(消息 parts 的 kelivo-file:///upload/… 需要映射才能改写)。
+  const hasDb = existsSync(dbPath) && statSync(dbPath).isFile();
+  let settingsJson: Record<string, unknown> = {};
+  const settingsPath = join(extractDir, "settings.json");
+  if (existsSync(settingsPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(settingsPath, "utf-8"));
+      if (isRecord(parsed)) settingsJson = parsed;
+    } catch (err) {
+      console.warn("[import] Kelivo settings.json 解析失败(按空设置继续):", err);
+    }
+  }
+  // S9:附件落地先于会话导入(消息 parts 的 kelivo-file:///<root>/… 需要映射才能改写)。
   let filesImported = 0;
   let kelivoFileMap = new Map<string, number>();
   try {
-    const assetDb = new Database(dbPath, { readonly: true });
+    let assetDb: Database | null = null;
     try {
+      if (hasDb) assetDb = new Database(dbPath, { readonly: true });
       kelivoFileMap = importKelivoAssets(extractDir, assetDb, report, () => { filesImported += 1; });
     } finally {
-      assetDb.close();
+      assetDb?.close();
     }
   } catch (err) {
     console.warn("[import] Kelivo 附件导入失败(消息引用原样保留):", err);
   }
-  const result = importKelivoData(dbPath, options, kelivoFileMap);
+  const result = importKelivoData(hasDb ? dbPath : null, options, kelivoFileMap, settingsJson);
   report.contextAudit = result.contextAudit;
+  if (result.warnings.length > 0) report.kelivoWarnings = result.warnings;
 
   finalizeConversationImport();
   saveState();
@@ -1530,13 +1757,24 @@ function applyKelivoZipFromExtractDir(extractDir: string, options: KelivoSyncOpt
       quickMessages: result.quickMessagesImported,
       searchServices: result.searchServicesImported,
       skippedSearchServices: result.skippedSearchTypes.length,
+      multiKeyProviders: result.multiKeyProviders,
+      oauthProviders: result.oauthProviders,
+      unsupportedFiles: report.filesUnsupported ?? 0,
+      missingFiles: report.filesMissing ?? 0,
+      warnings: result.warnings.length,
     },
   };
 }
 
-/** 从 Kelivo schema v3 的库中按选项读取并合并进 PC 状态。 */
-function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: Map<string, number> = new Map()): KelivoImportResult {
-  const db = new Database(dbPath, { readonly: true });
+/** 从 Kelivo schema v3+ 的库(或 settings-only 包的 settings.json)按选项读取并合并进 PC 状态。
+ *  SQLite 行优先；DB 无该表/无行时退回 settings.json 实体。preference 同样 DB 优先、settings 兜底。 */
+function importKelivoData(
+  dbPath: string | null,
+  options: KelivoSyncOptions,
+  fileMap: Map<string, number> = new Map(),
+  settingsJson: Record<string, unknown> = {},
+): KelivoImportResult {
+  const db = dbPath ? new Database(dbPath, { readonly: true }) : null;
   let importedConversations: Conversation[] = [];
   try {
     if (!Array.isArray(state.settings.assistants)) state.settings.assistants = [];
@@ -1546,28 +1784,115 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
     if (!Array.isArray(state.settings.quickMessages)) state.settings.quickMessages = [];
     if (!Array.isArray(state.settings.searchServices)) state.settings.searchServices = [];
 
+    const settingValue = (key: string): unknown => {
+      if (!(key in settingsJson)) return undefined;
+      const raw = settingsJson[key];
+      if (typeof raw !== "string") return raw;
+      try { return JSON.parse(raw); } catch { return raw; }
+    };
+    const queryRows = (sql: string): Record<string, unknown>[] => {
+      if (!db) return [];
+      try { return db.query(sql).all() as Record<string, unknown>[]; } catch { return []; }
+    };
     const prefValue = (key: string): unknown => {
-      const row = db.query("SELECT value FROM preference_rows WHERE key = ?").get(key) as { value?: string } | null;
-      if (!row?.value) return null;
-      try { return JSON.parse(row.value); } catch { return null; }
+      if (db) {
+        try {
+          const row = db.query("SELECT value FROM preference_rows WHERE key = ?").get(key) as { value?: string } | null;
+          if (row?.value) {
+            try { return JSON.parse(row.value); } catch { return row.value; }
+          }
+        } catch { /* 无偏好表 */ }
+      }
+      const fromSettings = settingValue(key);
+      return fromSettings === undefined ? null : fromSettings;
     };
     const prefString = (key: string): string => {
       const value = prefValue(key);
       return typeof value === "string" ? value : "";
     };
+    const entityRows = (
+      sql: string,
+      settingKey: string,
+      kind: "rows" | "map",
+    ): Array<{ id: string; payload: string }> => {
+      const rows = queryRows(sql);
+      if (rows.length > 0) {
+        return rows.map((row) => ({
+          id: String(row.id ?? row.provider_key ?? ""),
+          payload: typeof row.payload === "string" ? row.payload : JSON.stringify(row.payload ?? {}),
+        }));
+      }
+      const decoded = settingValue(settingKey);
+      if (kind === "map" && isRecord(decoded)) {
+        return Object.entries(decoded).map(([key, payload]) => ({
+          id: key,
+          payload: typeof payload === "string" ? payload : JSON.stringify(payload ?? {}),
+        }));
+      }
+      if (kind === "rows" && Array.isArray(decoded)) {
+        const result: Array<{ id: string; payload: string }> = [];
+        for (const item of decoded) {
+          if (!isRecord(item)) continue;
+          if (typeof item.payload === "string" || isRecord(item.payload)) {
+            const inner = isRecord(item.payload) ? item.payload : null;
+            const rowId = kelivoText(item.id ?? inner?.id);
+            result.push({
+              id: rowId,
+              payload: typeof item.payload === "string" ? item.payload : JSON.stringify(item.payload),
+            });
+            continue;
+          }
+          result.push({
+            id: kelivoText(item.id),
+            payload: JSON.stringify(item),
+          });
+        }
+        return result;
+      }
+      return [];
+    };
 
     // ── 模型设置：供应商 + 模型 + 全局所选模型 ─────────────────────────
     const kelivoModelMap = new Map<string, string>();
     let providersImported = 0;
+    let multiKeyProviders = 0;
+    let oauthProviders = 0;
+    const kelivoWarnings: string[] = [];
     if (options.models) {
-      const providerRows = db.query("SELECT provider_key, payload FROM provider_rows ORDER BY sort_order").all() as Array<{ provider_key: string; payload: string }>;
+      let providerRows = entityRows(
+        "SELECT provider_key AS id, payload FROM provider_rows ORDER BY sort_order",
+        "provider_configs_v1",
+        "map",
+      );
+      const orderRaw = prefValue("providers_order_v1");
+      const order = Array.isArray(orderRaw) ? orderRaw.map(kelivoText).filter(Boolean) : [];
+      if (order.length > 0) {
+        const rank = new Map(order.map((key, index) => [key, index]));
+        providerRows = providerRows
+          .map((row, index) => ({ row, index }))
+          .sort((left, right) => {
+            const leftRank = rank.get(left.row.id) ?? Number.MAX_SAFE_INTEGER;
+            const rightRank = rank.get(right.row.id) ?? Number.MAX_SAFE_INTEGER;
+            return leftRank - rightRank || left.index - right.index;
+          })
+          .map((entry) => entry.row);
+      }
       for (const row of providerRows) {
         const payload = parseKelivoPayload(row.payload);
-        const providerKey = String(row.provider_key ?? kelivoText(payload.id));
+        const providerKey = String(row.id || kelivoText(payload.id)).trim();
         if (!providerKey) continue;
-        const providerName = kelivoText(payload.name).trim();
-        const existing = state.settings.providers.find((item) => item.id === `kelivo:${providerKey}`)
-          ?? state.settings.providers.find((item) => providerName && item.name.trim() === providerName);
+        const hasMultiKeys = payload.multiKeyEnabled === true
+          || (Array.isArray(payload.apiKeys) && payload.apiKeys.some((entry) => {
+            const key = isRecord(entry) ? entry.key : entry;
+            return kelivoText(key).trim().length > 0;
+          }));
+        if (hasMultiKeys) multiKeyProviders += 1;
+        const oauthCreds = payload.oauthCredentials;
+        const hasOAuth = kelivoText(payload.oauthProvider).trim().length > 0
+          || (typeof oauthCreds === "string" ? oauthCreds.trim().length > 0 : isRecord(oauthCreds) && Object.keys(oauthCreds).length > 0);
+        if (hasOAuth) oauthProviders += 1;
+        // 只按稳定键匹配已有供应商：PLUS 导出的 providerKey 就是本地 UUID(id===providerKey)，Kelivo 原生包用 kelivo:<key>；绝不按名字静默重绑同名供应商。
+        const existing = state.settings.providers.find((item) => item.id === providerKey || item.id === `kelivo:${providerKey}`);
         const mapped = mapKelivoProvider(payload, providerKey, existing);
         const index = state.settings.providers.findIndex((item) => item.id === mapped.provider.id);
         if (index >= 0) state.settings.providers[index] = mapped.provider;
@@ -1575,9 +1900,15 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
         for (const [modelId, targetId] of mapped.modelIdByKelivoModel) {
           kelivoModelMap.set(`${providerKey}\u0000${modelId}`, targetId);
           const payloadKey = kelivoText(payload.id);
-          if (payloadKey) kelivoModelMap.set(`${payloadKey}\u0000${modelId}`, targetId);
+          if (payloadKey && payloadKey !== providerKey) kelivoModelMap.set(`${payloadKey}\u0000${modelId}`, targetId);
         }
         providersImported += 1;
+      }
+      if (multiKeyProviders > 0) {
+        kelivoWarnings.push(`Kelivo 备份中有 ${multiKeyProviders} 个供应商配置了多 API Key；RikkaHub 无法表示多 Key 池，本次仅导入主 API Key`);
+      }
+      if (oauthProviders > 0) {
+        kelivoWarnings.push(`Kelivo 备份中有 ${oauthProviders} 个供应商使用 OAuth 登录；RikkaHub 无法导入 OAuth 凭据，这些供应商需要重新登录授权`);
       }
       const resolveModelRef = (ref: unknown): string | null => {
         if (typeof ref !== "string" || !ref.includes("::")) return null;
@@ -1604,9 +1935,13 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
       kelivoModelMap.get(`${providerKey}\u0000${modelId}`) ?? null;
 
     // ── 助手 ───────────────────────────────────────────────────────────
-    const assistantRows = db.query("SELECT id, payload FROM assistant_rows ORDER BY sort_order").all() as Array<{ id: string; payload: string }>;
+    const assistantRows = entityRows("SELECT id, payload FROM assistant_rows ORDER BY sort_order", "assistants_v1", "rows");
     const assistantPayload = new Map<string, Record<string, unknown>>();
-    for (const row of assistantRows) assistantPayload.set(String(row.id), parseKelivoPayload(row.payload));
+    for (const row of assistantRows) {
+      const payload = parseKelivoPayload(row.payload);
+      const kelivoId = String(row.id || kelivoText(payload.id)).trim();
+      if (kelivoId) assistantPayload.set(kelivoId, payload);
+    }
     const assistantMap = new Map<string, string>();
     const existingByName = new Map<string, Assistant>();
     for (const assistant of state.settings.assistants) {
@@ -1644,17 +1979,16 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
     };
 
     if (options.assistants) {
-      for (const row of assistantRows) {
-        const kelivoId = String(row.id);
-        const payload = assistantPayload.get(kelivoId) ?? {};
+      for (const [kelivoId, payload] of assistantPayload) {
         const name = kelivoText(payload.name).trim() || "Kelivo 助手";
         const fields = mapKelivoAssistantFields(payload, resolveAssistantModel);
-        // 未勾“模型设置”时没有可解析的模型 UUID；保留已有助手的模型绑定，
+        // 未勾“模型设置”或模型无法解析时没有可靠 UUID；保留已有助手的模型绑定，
         // 而不是用 null 把用户的本地配置清掉。
         if (!options.models) delete fields.chatModelId;
         let target = existingByName.get(name);
         if (target) {
           assistantsMatched += 1;
+          if (fields.chatModelId == null) delete fields.chatModelId;
           // 记忆开关不随 Kelivo 走：用户的本地决定优先。上下文窗口同理——本地已设的
           // 条数限制是用户对这台机器的显式配置,Kelivo 的「不限」不该把它冲成 0。
           Object.assign(target, fields, {
@@ -1678,7 +2012,7 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
     const worldBookMap = new Map<string, string>();
     let worldBooksImported = 0;
     if (options.worldBooks) {
-      const rows = db.query("SELECT id, payload FROM world_book_rows ORDER BY sort_order").all() as Array<{ id: string; payload: string }>;
+      const rows = entityRows("SELECT id, payload FROM world_book_rows ORDER BY sort_order", "world_books_v1", "rows");
       for (const row of rows) {
         const payload = parseKelivoPayload(row.payload);
         const mapped = mapKelivoWorldBook(payload);
@@ -1701,7 +2035,7 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
     const injectionMap = new Map<string, string>();
     let promptInjectionsImported = 0;
     if (options.promptInjections) {
-      const rows = db.query("SELECT id, payload FROM instruction_injection_rows ORDER BY sort_order").all() as Array<{ id: string; payload: string }>;
+      const rows = entityRows("SELECT id, payload FROM instruction_injection_rows ORDER BY sort_order", "instruction_injections_v1", "rows");
       for (const row of rows) {
         const payload = parseKelivoPayload(row.payload);
         const mapped = mapKelivoInjection(payload);
@@ -1724,7 +2058,7 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
     const globalQuickIds: string[] = [];
     let quickMessagesImported = 0;
     if (options.quickMessages) {
-      const rows = db.query("SELECT id, payload FROM quick_phrase_rows ORDER BY sort_order").all() as Array<{ id: string; payload: string }>;
+      const rows = entityRows("SELECT id, payload FROM quick_phrase_rows ORDER BY sort_order", "quick_phrases_v1", "rows");
       for (const row of rows) {
         const payload = parseKelivoPayload(row.payload);
         const mapped = mapKelivoQuickPhrase(payload);
@@ -1749,7 +2083,7 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
     let searchServicesImported = 0;
     const skippedSearchTypes: string[] = [];
     if (options.searchServices) {
-      const rows = db.query("SELECT id, payload FROM search_service_rows ORDER BY sort_order").all() as Array<{ id: string; payload: string }>;
+      const rows = entityRows("SELECT id, payload FROM search_service_rows ORDER BY sort_order", "search_services_v1", "rows");
       const importedIndexById = new Map<string, number>();
       for (const row of rows) {
         const payload = parseKelivoPayload(row.payload);
@@ -1775,13 +2109,12 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
       const enabled = prefValue("search_enabled_v1");
       if (typeof enabled === "boolean") state.settings.enableWebSearch = enabled;
       const common = prefValue("search_common_v1");
+      let commonParsed: unknown = common;
       if (typeof common === "string") {
-        try {
-          const parsed = JSON.parse(common);
-          if (isRecord(parsed) && typeof parsed.resultSize === "number") {
-            state.settings.searchCommonOptions = { ...state.settings.searchCommonOptions, resultSize: parsed.resultSize };
-          }
-        } catch { /* 损坏的 common 配置不阻断导入 */ }
+        try { commonParsed = JSON.parse(common); } catch { commonParsed = null; }
+      }
+      if (isRecord(commonParsed) && typeof commonParsed.resultSize === "number") {
+        state.settings.searchCommonOptions = { ...state.settings.searchCommonOptions, resultSize: commonParsed.resultSize };
       }
       state.settings.searchServiceSelected = Math.max(0, Math.min(
         state.settings.searchServiceSelected,
@@ -1833,7 +2166,7 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
 
     // ── 对话 ───────────────────────────────────────────────────────────
     let conversationsImported = 0;
-    if (options.conversations) {
+    if (options.conversations && db) {
       const convRows = db.query(
         "SELECT id, title, assistant_id, created_at, updated_at, is_pinned, version_selections_json, chat_suggestions_json, truncate_index FROM conversation_rows ORDER BY created_at",
       ).all() as Record<string, unknown>[];
@@ -1874,7 +2207,7 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
           // 未命中的引用原样保留(缺附件由 filesMissing 显式报告,不静默删除)。
           messages: node.messages.map((msg) => ({
             ...msg,
-            parts: rewriteAndroidFileUrlsDeep(msg.parts as unknown as JsonValue, fileMap) as unknown as MessagePart[],
+            parts: rewriteKelivoFileUrlsDeep(msg.parts as unknown as JsonValue, fileMap) as unknown as MessagePart[],
           })),
         }));
         // Kelivo 的 truncate_index 是"扁平消息下标"(message_order 排序);换算成所在
@@ -1953,9 +2286,22 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
     // merge 语义按 (assistantId, content) 去重，二次导入不会翻倍。
     let memoriesImported = 0;
     if (options.memories) {
-      const memRows = db.query(
+      let memRows = queryRows(
         "SELECT scope, assistant_id, content, entry_created_at, entry_updated_at, status FROM memory_entry_rows ORDER BY sort_order",
-      ).all() as Record<string, unknown>[];
+      );
+      if (memRows.length === 0) {
+        const settingsMemories = settingValue("memory_entries_v1");
+        if (Array.isArray(settingsMemories)) {
+          memRows = settingsMemories.filter(isRecord).map((item) => ({
+            scope: item.scope,
+            assistant_id: item.assistantId ?? item.assistant_id ?? null,
+            content: item.content,
+            entry_created_at: item.createdAt ?? item.entry_created_at ?? 0,
+            entry_updated_at: item.updatedAt ?? item.entry_updated_at ?? 0,
+            status: item.status,
+          }));
+        }
+      }
       const existingKeys = new Set(memoryStore.exportFlat().map((m) => `${m.assistantId} ${m.content}`));
       const flat: AssistantMemory[] = [];
       for (const row of memRows) {
@@ -1984,9 +2330,19 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
       }
       // Kelivo 旧版助手记忆表（纯文本、无 scope）。新库可能为空，但老存档仍有数据；
       // 只在新库已选“记忆”时一并导入，避免漏掉升级前的历史。
-      const legacyMemRows = db.query(
+      let legacyMemRows = queryRows(
         "SELECT assistant_id, payload, updated_at FROM assistant_memory_rows ORDER BY sort_order",
-      ).all() as Record<string, unknown>[];
+      );
+      if (legacyMemRows.length === 0) {
+        const legacySettings = settingValue("assistant_memories_v1");
+        if (Array.isArray(legacySettings)) {
+          legacyMemRows = legacySettings.filter(isRecord).map((item) => ({
+            assistant_id: item.assistantId ?? item.assistant_id ?? "",
+            payload: JSON.stringify({ content: item.content ?? "" }),
+            updated_at: item.updatedAt ?? item.updated_at ?? item.createdAt ?? 0,
+          }));
+        }
+      }
       for (const row of legacyMemRows) {
         const payload = parseKelivoPayload(row.payload);
         const content = String(payload.content ?? "").trim();
@@ -2025,9 +2381,12 @@ function importKelivoData(dbPath: string, options: KelivoSyncOptions, fileMap: M
       skippedSearchTypes,
       contextAudit: auditConversationContext(importedConversations),
       settingsChanged: providersImported + assistantsCreated + worldBooksImported + promptInjectionsImported + quickMessagesImported + searchServicesImported + assistantsMatched > 0,
+      multiKeyProviders,
+      oauthProviders,
+      warnings: kelivoWarnings,
     };
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
@@ -2219,7 +2578,16 @@ function finalizeConversationImport(): void {
   clearConvDirtyState();
   // 有暂存才重灌:PC 备份恢复(替换语义,含"备份无会话→清空")与 Android 库合并都会建立
   // 暂存;settings-only Android zip 无暂存,不触碰活库现有会话。
+  const priorConvFileIds = new Set<number>();
   if (Array.isArray(state.conversations)) {
+    const liveDb = getConversationsDb();
+    if (liveDb) {
+      try {
+        collectConversationReferencedFileIds(liveDb, priorConvFileIds);
+      } catch {
+        /* 首次建库或内存态单测忽略 */
+      }
+    }
     snapshotConversationsDbBeforeImport();
     // B6-①a:工作区(dump format 2)随会话同事务重灌,保持"会话+其绑定工作区"原子替换。
     resetConversationsDbTo(state.conversations, state.pcWorkspaces);
@@ -2227,6 +2595,10 @@ function finalizeConversationImport(): void {
     delete state.pcWorkspaces;
   }
   clearWorkingSet();
+  // 导入替换会话后:旧会话独占、新状态不再引用的附件经由单源裁决回收(备份里仍引用的保留)。
+  if (priorConvFileIds.size > 0) {
+    releaseUnreferencedFileIds(priorConvFileIds);
+  }
   // R2-4:待发节点广播挂着旧实例引用,定时器触发会把导入前的陈旧帧广播出去,整表清空。
   clearAllPendingBroadcasts();
 }

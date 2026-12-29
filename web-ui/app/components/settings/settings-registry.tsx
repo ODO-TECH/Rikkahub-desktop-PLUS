@@ -21,12 +21,9 @@ import { QuickMessagesSection } from "~/components/settings/extensions/quick-mes
 import { SkillsSection } from "~/components/settings/extensions/skills";
 import { SshSection } from "~/components/settings/extensions/ssh";
 import { ImAccessSection } from "~/components/settings/im-access";
-import {
-  AppSection,
-  AppearanceSection,
-  ProfileSection,
-  ShortcutsSection,
-} from "~/components/settings/general";
+import { InterfaceSection, ProfileSection } from "~/components/settings/general";
+import { PreferencesGeneralSection } from "~/components/settings/preferences-general";
+import { ThemeSection } from "~/components/settings/theme";
 import { LogsSection, type RequestLog } from "~/components/settings/logs";
 import { ProxySection } from "~/components/settings/proxy";
 import { ProvidersSection } from "~/components/settings/providers";
@@ -93,36 +90,36 @@ function AboutSectionHost() {
 }
 
 export const SETTINGS_PAGES: Record<SettingsPageKey, React.ComponentType<SettingsSectionProps>> = {
-  "general/profile": ProfileSection,
-  "general/app": AppSection,
+  "preferences/theme": ThemeSection,
+  "preferences/general": PreferencesGeneralSection,
+  "preferences/interface": InterfaceSection,
+  "preferences/network": ProxySection,
+  profile: ProfileSection,
   assistants: AssistantsSection,
-  "models/providers": ProvidersSection,
-  "models/scenes": DefaultModelsSection,
-  "models/scene-settings": SceneSettingsSection,
-  "media/providers": MediaProvidersSection,
-  "media/storage": MediaStorageSection,
+  memory: MemorySection,
+  agent: AgentBotSection,
+  "models/model": DefaultModelsSection,
+  "models/prompt": SceneSettingsSection,
+  providers: ProvidersSection,
   network: SearchSection,
-  "connectivity/proxy": ProxySection,
-  "connectivity/server": WebServiceSection,
-  "connectivity/im": ImAccessSection,
-  "extensions/mcp": McpSection,
-  "extensions/skills": SkillsSection,
-  "extensions/injection": PromptInjectionSection,
-  "extensions/quick": QuickMessagesSection,
-  "extensions/ssh": SshSection,
-  "personalization/appearance": AppearanceSection,
-  "personalization/shortcuts": ShortcutsSection,
   "speech/tts": TtsSection,
   "speech/asr": AsrSection,
-  memory: MemorySection,
+  "media/providers": MediaProvidersSection,
+  "media/storage": MediaStorageSection,
+  webserver: WebServiceSection,
+  im: ImAccessSection,
+  "extensions/quick": QuickMessagesSection,
+  "extensions/injection": PromptInjectionSection,
+  "extensions/skills": SkillsSection,
+  "extensions/mcp": McpSection,
+  "extensions/ssh": SshSection,
+  data: BackupSection,
   "experiments/memory": MemoryExperimentSection,
   "experiments/mood": MoodExperimentSection,
-  agent: AgentBotSection,
-  data: BackupSection,
-  "stats/usage": StatsSectionHost,
-  "stats/logs": LogsSectionHost,
-  donate: DonateSectionHost,
   about: AboutSectionHost,
+  usage: StatsSectionHost,
+  logs: LogsSectionHost,
+  donate: DonateSectionHost,
 };
 
 /**
@@ -134,7 +131,7 @@ export const SETTINGS_PAGES: Record<SettingsPageKey, React.ComponentType<Setting
  */
 export const SETTINGS_DOCKED_PAGES: ReadonlySet<SettingsPageKey> = new Set([
   "assistants",
-  "models/providers",
+  "providers",
   "media/providers",
   "network",
   "extensions/mcp",

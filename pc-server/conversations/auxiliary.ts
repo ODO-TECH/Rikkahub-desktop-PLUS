@@ -50,6 +50,7 @@ import {
   recognizeImageWithOcr,
 } from "../media/ocr";
 import { findAssistant, summaryAsText } from "./helpers";
+import { expandNotices } from "../inference-engine/notices";
 import type { CompactionBlock, EngineCompactionRecord } from "../inference-engine/engine-compaction";
 import {
   compactionRecordId,
@@ -688,7 +689,8 @@ export async function compressConversation(conversation: Conversation, additiona
       additionalPrompt.trim() ? `Additional instructions from user: ${additionalPrompt.trim()}` : "",
       isAgent ? buildAgentCompactionContext(extractAgentActivity(chunk)) : "",
     ].filter(Boolean);
-    const chunkText = chunk.map(summarize).join("\n\n");
+    // notice 照 APP 在压缩输入里同样拆开,它的原文才会进摘要。
+    const chunkText = expandNotices(chunk).map(summarize).join("\n\n");
     summarizedTokens += estimateTokens(chunkText);
     const prompt = applyPlaceholders(state.settings.compressPrompt || DEFAULT_COMPRESS_PROMPT, {
       content: chunkText,

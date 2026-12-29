@@ -39,16 +39,16 @@
     "subtitle": "本地设置中心",
     "general": "通用",
     "assistants": "助手",
-    "models": "模型",
+    "models": "默认模型和提示词",
     "media": "媒体",
-    "network_search": "网络搜索",
+    "network_search": "搜索服务",
     "network": "网络",
-    "extensions": "拓展",
+    "extensions": "扩展管理",
     "personalization": "个性化",
     "speech": "语音",
     "memory": "记忆",
     "experiments": "实验功能",
-    "data": "数据管理",
+    "data": "数据设置",
     "stats": "统计日志",
     "donate": "赞助",
     "about": "关于",
@@ -56,7 +56,22 @@
     "close": "关闭设置",
     "dialog_title": "设置",
     "meta_title": "RikkaHub Desktop PLUS 设置",
-    "agent": "Agent"
+    "agent": "Agent",
+    "preferences": "偏好设置",
+    "profile": "个人资料",
+    "providers": "提供商",
+    "webserver": "Web 服务器",
+    "im": "外部接入",
+    "usage": "统计",
+    "logs": "请求日志",
+    "group": {
+      "general": "通用设置",
+      "services": "模型与服务",
+      "extensions": "扩展管理",
+      "data": "数据设置",
+      "experiments": "实验功能",
+      "about": "关于"
+    }
   },
   "nav_search": {
     "placeholder": "搜索设置",
@@ -149,16 +164,18 @@
     "models": {
       "providers": "供应商",
       "scenes": "场景模型",
-      "scene_settings": "场景模型设置"
+      "scene_settings": "场景模型设置",
+      "model": "模型",
+      "prompt": "提示词"
     },
     "media": {
       "providers": "生成服务",
-      "storage": "上传与存储"
+      "storage": "素材存储"
     },
     "extensions": {
       "mcp": "MCP",
-      "skills": "技能",
-      "injection": "提示词注入",
+      "skills": "Agent Skills",
+      "injection": "提示词",
       "quick": "快捷消息模板",
       "ssh": "SSH",
       "workspace": "工作区工具"
@@ -184,6 +201,12 @@
     "stats": {
       "usage": "统计",
       "logs": "日志"
+    },
+    "preferences": {
+      "theme": "主题",
+      "general": "常规",
+      "interface": "界面",
+      "network": "网络"
     }
   },
   "workspace": {
@@ -679,6 +702,20 @@
     "delete_confirm": "删除供应商「{{name}}」？",
     "custom_name": "自定义供应商",
     "custom_desc": "用户添加的 OpenAI-compatible API",
+    "icon_label": "图标",
+    "icon_choose": "选择图标",
+    "icon_fetch": "从站点获取",
+    "icon_fetching": "获取中…",
+    "icon_fetched": "已获取站点图标",
+    "icon_fetch_failed": "获取站点图标失败",
+    "icon_fetch_need_url": "请先填写 Base URL",
+    "icon_auto": "按名称自动",
+    "icon_library_title": "选择供应商图标",
+    "icon_search_placeholder": "搜索图标名称…",
+    "icon_library_failed": "加载图标库失败",
+    "icon_url_placeholder": "自定义图标 URL（https://…）",
+    "icon_url_apply": "使用 URL",
+    "icon_url_invalid": "请输入有效的 http/https 图标地址",
     "get_key": "获取 API Key",
     "get_key_title": "前往官网获取 API Key",
     "base_url_switched": "已切换请求地址：{{url}}",
@@ -1972,7 +2009,7 @@
     "kelivo_none_selected": "至少勾选一项同步内容",
     "kelivo_import_confirm": "按当前勾选范围导入这个 Kelivo 备份？同 ID 的对话会被覆盖。",
     "kelivo_export_toggle": "导出 Kelivo 兼容备份",
-    "kelivo_export_toggle_desc": "开启后，本地与云端（WebDAV / S3）备份都会附带一份 Kelivo 可直接恢复的包；开启期间「全部数据」会锁定关闭，只能按上方细项导出",
+    "kelivo_export_toggle_desc": "开启后，本地与云端（WebDAV / S3）备份都会按当前同步选项附带一份 Kelivo 可直接恢复的包；不影响「全部数据」开关。Kelivo 包会以明文携带 API Key 等凭据且不加密，请妥善保管",
     "kelivo_export_done": "已另存 Kelivo 兼容备份：{{name}}",
     "kelivo_export_failed": "Kelivo 兼容备份下载失败",
     "kelivo_cloud_uploaded": "云端已上传 Kelivo 兼容备份：{{name}}",
@@ -1986,7 +2023,6 @@
     "sync_options_selected": "已选 {{count}} / 12",
     "sync_options_full": "完整备份",
     "sync_options_full_note": "「全部数据」与桌面端原有备份一致：设置、会话、附件、技能、字体等一次备齐，下面的本地、WebDAV、S3 备份都按完整备份执行。",
-    "sync_options_kelivo_lock": "Kelivo 兼容备份已开启：它按细项生成，无法与「全部数据」完整备份对齐，因此「全部数据」已锁定关闭，只能按下列细项导出。关闭 Kelivo 兼容备份后可重新开启完整备份。",
     "sync_all": "全部数据",
     "sync_all_desc": "完整备份所有数据（上游桌面端逻辑）；取消勾选后才逐项选择要备份的内容",
     "backup_scope_attachments": "附件",
@@ -2286,5 +2322,26 @@
     "preview_en_text": "The quick brown fox jumps 0123456789",
     "preview_cjk_text": "山映斜阳天接水，芳草无情，更在斜阳外。",
     "preview_mixed_text": "Hello 你好，这是 RikkaHub 2026 年的测试 Test 测试。"
+  },
+  "theme": {
+    "mode_title": "颜色模式",
+    "mode_system": "跟随系统",
+    "mode_light": "浅色",
+    "mode_dark": "深色",
+    "builtin_title": "主题色",
+    "custom_title": "自定义主题",
+    "custom_empty": "暂无自定义主题",
+    "new_custom_theme": "新建自定义主题",
+    "edit_theme": "编辑主题",
+    "delete_theme": "删除主题",
+    "theme_updated": "主题已更新",
+    "theme_created": "主题已创建",
+    "theme_deleted": "主题已删除",
+    "color_default": "默认",
+    "color_sakura": "Sakura",
+    "color_ocean": "Ocean",
+    "color_black": "Black",
+    "color_minimal": "Minimal",
+    "color_claude": "Claude"
   }
 }

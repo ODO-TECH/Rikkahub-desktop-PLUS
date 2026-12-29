@@ -1,23 +1,20 @@
-// backup/kelivo/encode.ts — RikkaHub → Kelivo 兼容备份（schema v3）。
+// backup/kelivo/encode.ts — RikkaHub → Kelivo 兼容备份（schema v5）。
 //
 // 产出与 Kelivo 自己的归档同构：
 //   manifest.json
 //   settings.json
-//   database/kelivo.db
-// Kelivo 恢复端会校验 manifest 哈希、DB user_version=3、表/列顺序与行数，
-// 所以这里复刻的是对方契约，不是“能读就行”的近似格式。
-//
-// 附件（图片/视频/音频/文档）不进入 Kelivo 备份：RikkaHub 的 /api/files 引用
-// 与 Kelivo 的资产目录不是同一套。文本/思考/工具调用完整保留，纯附件消息降级为
-// 一行占位文本，并在返回值里报告数量。
-
+//   database/kelivo.db        （scope.conversations=false 时为 settings-only，不产出）
+//   upload/<附件>             （scope.attachments=true 且导出对话时包含消息引用的附件）
+// Kelivo 恢复端会校验 manifest 哈希/条目集合、DB user_version=5、表/列顺序与行数，
+// 也会按 scope 拒绝未声明的数据库或附件条目，所以这里复刻的是对方契约。
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, sep } from "node:path";
 import { Database } from "bun:sqlite";
 import type { Assistant, Conversation, JsonValue, Message, MessagePart, Provider } from "../../foundation/types";
 import type { Settings } from "../../foundation/types/settings";
 import type { BackupScope } from "../../foundation/types/settings/storage-config";
+import { filesDir } from "../../foundation/paths";
 import { isRecord } from "../../foundation/utils";
 import { tempDir } from "../../foundation/platform";
 import { state } from "../../persistence/json-store";
@@ -27,14 +24,12 @@ import { flushConvDirtyNow, getConversationsDb, loadConversationNodesFromDb } fr
 import { listAllConversationMetas } from "../../conversations/read-queries";
 import { defaultAssistant } from "../../assistants/index";
 import { createZipFromDirectory } from "../zip";
-import { KELIVO_SCHEMA_SQL, KELIVO_SCHEMA_VERSION } from "./schema";
+import { KELIVO_MINIMUM_READABLE_SCHEMA_VERSION, KELIVO_SCHEMA_SQL, KELIVO_SCHEMA_VERSION } from "./schema";
 // 版本号单一真源：写进 manifest 的 appVersion 过去是硬编码字面量，改版本号时
 // bump-version 覆盖不到它，导出的包会长期自报一个旧版本。
 import { APP_VERSION } from "../../updates/index";
-
 const KELIVO_BACKUP_FORMAT_VERSION = 3;
 const KELIVO_MINIMUM_READABLE_FORMAT = 3;
-const KELIVO_MINIMUM_READABLE_SCHEMA = 3;
 
 // 本机 MemoryWriteScope(下划线) → Kelivo MemoryWriteScope(驼峰)。
 const KELIVO_MEMORY_SCOPE: Record<string, string> = {
@@ -50,6 +45,7 @@ export interface KelivoExportResult {
   conversationCount: number;
   messageCount: number;
   skippedAttachmentParts: number;
+  attachmentCount: number;
 }
 
 interface ModelRef {
@@ -322,18 +318,172 @@ function toolContent(part: Extract<MessagePart, { type: "tool" }>): string {
   return texts.join("\n");
 }
 
-/** 生成 Kelivo schema v3 数据库并返回会话/消息计数。 */
+const PC_FILE_REF_RE = /\/api\/files\/(\d+)\/content/;
+const KELIVO_UPLOAD_ROOT = "upload";
+
+interface KelivoAttachmentStage {
+  includeFiles: boolean;
+  stageDir: string;
+  bySource: Map<string, string>;
+  entries: Map<string, string>;
+  usedNames: Set<string>;
+}
+
+interface ResolvedPcFile {
+  sourcePath: string;
+  fileName: string;
+  mime: string;
+}
+
+/** 把 PLUS 的 /api/files/<id>/content 引用解析成 filesDir 内的真实文件；找不到或越界返回 null。 */
+function resolvePcAttachment(url: string): ResolvedPcFile | null {
+  const match = String(url ?? "").match(PC_FILE_REF_RE);
+  if (!match) return null;
+  const id = Number(match[1]);
+  const record = (state.files ?? []).find((item) => item.id === id);
+  if (!record) return null;
+  let srcPath = record.path;
+  if (!srcPath || !existsSync(srcPath)) {
+    const ext = extname(record.fileName || "") || extname(record.path || "") || "";
+    const fallback = join(filesDir, `${record.id}${ext}`);
+    srcPath = existsSync(fallback) ? fallback : "";
+  }
+  if (!srcPath) return null;
+  try {
+    const root = realpathSync(filesDir);
+    const real = realpathSync(srcPath);
+    if (real !== root && !real.startsWith(root + sep)) return null;
+    return {
+      sourcePath: real,
+      fileName: String(record.fileName || "") || basename(real),
+      mime: String(record.mime || ""),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Kelivo 附件条目名清洗：去路径/控制符/非法字符，去首尾点与空格，超长截断保留扩展名。 */
+function sanitizeKelivoFileName(rawName: string): string {
+  let name = String(rawName ?? "").split(/[\\/]/).pop() ?? "";
+  name = name.replace(/[\x00-\x1f\x7f]/g, "").replace(/[:*?"<>|]/g, "_");
+  name = name.replace(/^[. ]+/, "").replace(/[. ]+$/, "");
+  if (!name) name = "file";
+  if (name.length > 96) {
+    const ext = extname(name);
+    const keepExt = ext.length > 1 && ext.length <= 10 ? ext : "";
+    name = name.slice(0, 96 - keepExt.length) + keepExt;
+  }
+  return name;
+}
+
+function isSafeKelivoEntryName(name: string): boolean {
+  if (!name || name.length > 256) return false;
+  if (name.startsWith("/") || name.includes("\\")) return false;
+  const segments = name.split("/");
+  return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+}
+
+function allocateKelivoEntryName(rawName: string, usedNames: Set<string>): string | null {
+  const safe = sanitizeKelivoFileName(rawName);
+  const ext = extname(safe);
+  const stem = ext ? safe.slice(0, safe.length - ext.length) : safe;
+  for (let ordinal = 0; ordinal <= 64; ordinal++) {
+    const candidate = ordinal === 0 ? safe : `${stem}-${ordinal}${ext}`;
+    const entryName = `${KELIVO_UPLOAD_ROOT}/${candidate}`;
+    if (!isSafeKelivoEntryName(entryName)) continue;
+    if (!usedNames.has(entryName)) {
+      usedNames.add(entryName);
+      return entryName;
+    }
+  }
+  return null;
+}
+
+function stageKelivoAttachment(stage: KelivoAttachmentStage, sourcePath: string, displayName: string): string | null {
+  if (!stage.includeFiles) return null;
+  const existing = stage.bySource.get(sourcePath);
+  if (existing) return existing;
+  const entryName = allocateKelivoEntryName(displayName, stage.usedNames);
+  if (!entryName) return null;
+  const target = join(stage.stageDir, entryName);
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(sourcePath, target);
+  } catch {
+    return null;
+  }
+  stage.bySource.set(sourcePath, entryName);
+  stage.entries.set(entryName, target);
+  return entryName;
+}
+
+function kelivoFileUri(entryName: string): string {
+  return `kelivo-file:///${entryName.split("/").map((segment) => encodeURIComponent(segment)).join("/")}`;
+}
+
+function kelivoToolCallPayload(part: Extract<MessagePart, { type: "tool" }>): string {
+  let args: unknown = {};
+  const raw = part.input;
+  if (typeof raw === "string") {
+    if (raw.trim()) {
+      try { args = JSON.parse(raw); } catch { args = {}; }
+    }
+  } else if (raw && typeof raw === "object") {
+    args = raw;
+  }
+  return safeJson({
+    id: part.toolCallId ?? "",
+    name: part.toolName ?? "",
+    arguments: args,
+    content: toolContent(part),
+    metadata: {},
+  });
+}
+
+/** 记忆投影：DB 的 memory_entry_rows 与 settings.json 的 memory_entries_v1 共用这一份。 */
+function collectKelivoMemories(assistantIds: Set<string>): Array<Record<string, unknown>> {
+  return memoryStore.exportFlatActive().map((memory) => {
+    const assistantId = memory.assistantId === GLOBAL_MEMORY_ID || !assistantIds.has(memory.assistantId)
+      ? null
+      : memory.assistantId;
+    const scope = assistantId ? "assistant" : "global";
+    const id = `mem_${memory.id}`;
+    const createdAt = memory.createdAt * 1000;
+    const updatedAt = Math.max(createdAt, memory.updatedAt * 1000);
+    return {
+      id,
+      scope,
+      assistantId,
+      type: "workflow",
+      status: "active",
+      content: memory.content,
+      source: "manual",
+      relatedIds: [],
+      createdAt,
+      updatedAt,
+    };
+  });
+}
+
+/** 生成 Kelivo schema v5 数据库并返回会话/消息计数。 */
 /** 把一份（已按同步选项裁剪过的）设置写进 Kelivo 库。settings 必须是调用方算好的
  *  scoped 副本——此函数不读全局，避免开关只作用于 zip 外层而库里仍是全量。 */
 function buildKelivoDatabase(
   dbPath: string,
   refs: Map<string, ModelRef>,
   settings: Settings,
-  include: { conversations: boolean; memories: boolean; searchServices: boolean },
+  include: {
+    conversations: boolean;
+    memories: boolean;
+    searchServices: boolean;
+    attachments: KelivoAttachmentStage | null;
+  },
 ): {
   conversationCount: number;
   messageCount: number;
   skippedAttachmentParts: number;
+  attachmentEntries: Array<{ entryName: string; path: string }>;
 } {
   const db = new Database(dbPath);
   let skippedAttachmentParts = 0;
@@ -466,30 +616,17 @@ function buildKelivoDatabase(
 
       // 记忆（同步选项未勾选时整组不写）
       // 实验：Kelivo 契约只有 active / archived，跨端只带当前有效记忆。
-      const memories = include.memories ? memoryStore.exportFlatActive() : [];
+      const memories = include.memories ? collectKelivoMemories(assistantIds) : [];
       memories.forEach((memory, index) => {
-        const assistantId = memory.assistantId === GLOBAL_MEMORY_ID || !assistantIds.has(memory.assistantId)
-          ? null
-          : memory.assistantId;
-        const scope = assistantId ? "assistant" : "global";
-        const id = `mem_${memory.id}`;
-        const createdAt = memory.createdAt * 1000;
-        const updatedAt = Math.max(createdAt, memory.updatedAt * 1000);
-        const payload = {
-          id,
-          scope,
-          assistantId,
-          type: "workflow",
-          status: "active",
-          content: memory.content,
-          source: "manual",
-          relatedIds: [],
-          createdAt,
-          updatedAt,
-        };
+        const assistantId = (memory.assistantId as string | null) ?? null;
+        const scope = String(memory.scope ?? "global");
+        const id = String(memory.id ?? "");
+        const content = String(memory.content ?? "");
+        const createdAt = Number(memory.createdAt ?? 0);
+        const updatedAt = Number(memory.updatedAt ?? createdAt);
         insertMemory.run(
-          id, index, scope, assistantId, memory.content, memoryNormalized(memory.content),
-          createdAt, updatedAt, safeJson(payload), updatedAt,
+          id, index, scope, assistantId, content, memoryNormalized(content),
+          createdAt, updatedAt, safeJson(memory), updatedAt,
         );
       });
 
@@ -498,6 +635,7 @@ function buildKelivoDatabase(
       const liveDb = include.conversations ? getConversationsDb() : null;
       const metas = liveDb ? listAllConversationMetas(liveDb) : [];
       const seenMessageIds = new Set<string>();
+      const attachments = include.attachments;
       for (const meta of metas) {
         const nodes = liveDb ? loadConversationNodesFromDb(liveDb, meta.id) : [];
         const conversation: Conversation = { ...meta, messages: nodes };
@@ -506,7 +644,7 @@ function buildKelivoDatabase(
         const updatedUs = Math.max(createdUs, conversation.updateAt * 1000);
         insertConversation.run(
           conversation.id,
-          conversation.title || "未命名对话",
+          conversation.title || "Untitled",
           createdUs,
           updatedUs,
           conversation.isPinned ? 1 : 0,
@@ -516,9 +654,34 @@ function buildKelivoDatabase(
         conversationCount += 1;
 
         let messageOrder = 0;
+        let lastAssistantId: string | null = null;
+        let lastAssistantOrdinal = 0;
         for (const node of nodes) {
           const message = selectedMessage(node.messages, node.selectIndex);
           if (!message) continue;
+          const role = String(message.role ?? "USER").toUpperCase();
+          if (role === "SYSTEM") continue;
+          const createdUs2 = usFromIso(message.createdAt);
+          const finishedUs = message.finishedAt ? usFromIso(message.finishedAt, createdUs2 / 1000) : createdUs2;
+          if (role === "TOOL") {
+            // tool 角色消息并入前一条 assistant 消息，转成 tool_call part
+            const targetId = lastAssistantId;
+            if (!targetId) continue;
+            const payloads: string[] = [];
+            for (const part of message.parts ?? []) {
+              if (part.type === "tool") payloads.push(kelivoToolCallPayload(part));
+            }
+            if (payloads.length === 0) continue;
+            for (const payload of payloads) {
+              insertPart.run(
+                conversation.id, targetId, lastAssistantOrdinal, "tool_call", payload,
+                createdUs2, Math.max(createdUs2, finishedUs),
+              );
+              lastAssistantOrdinal += 1;
+            }
+            continue;
+          }
+          if (role !== "USER" && role !== "ASSISTANT") continue;
           let messageId = message.id;
           if (!messageId || seenMessageIds.has(messageId)) messageId = Bun.randomUUIDv7();
           seenMessageIds.add(messageId);
@@ -527,12 +690,10 @@ function buildKelivoDatabase(
             const n = Number(value);
             return Number.isFinite(n) && n >= 0 ? n : null;
           };
-          const createdUs2 = usFromIso(message.createdAt);
-          const finishedUs = message.finishedAt ? usFromIso(message.finishedAt, createdUs2 / 1000) : createdUs2;
           insertMessage.run(
             messageId,
             conversation.id,
-            String(message.role ?? "USER").toLowerCase(),
+            role.toLowerCase(),
             createdUs2,
             message.modelId ?? null,
             numberOrNull(usage.totalTokens),
@@ -555,22 +716,57 @@ function buildKelivoDatabase(
             let partUpdatedUs = finishedUs;
             if (part.type === "text") {
               kind = "text";
-              payload = part.text;
+              payload = String(part.text ?? "");
             } else if (part.type === "reasoning") {
               kind = "reasoning";
-              payload = part.reasoning;
+              payload = String(part.reasoning ?? "");
               partCreatedUs = usFromIso(part.createdAt, createdUs2 / 1000);
               partUpdatedUs = part.finishedAt ? usFromIso(part.finishedAt, partCreatedUs / 1000) : finishedUs;
+            } else if (part.type === "notice") {
+              const title = String(part.title ?? "").trim();
+              const text = String(part.text ?? "");
+              kind = "text";
+              payload = title ? `${title}\n${text}` : text;
             } else if (part.type === "tool") {
               kind = "tool_call";
-              payload = safeJson({
-                id: part.toolCallId,
-                name: part.toolName,
-                arguments: part.input,
-                content: toolContent(part),
-              });
+              payload = kelivoToolCallPayload(part);
+            } else if (part.type === "image" || part.type === "document" || part.type === "video" || part.type === "audio") {
+              // 附件：仅认 PLUS 文件台账里落在 filesDir 内的 /api/files/<id>/content
+              const resolved = resolvePcAttachment(String((part as { url?: string }).url ?? ""));
+              if (!resolved || !attachments) {
+                skippedAttachmentParts += 1;
+                continue;
+              }
+              const partRecord = part as { fileName?: string; mime?: string };
+              const displayName = part.type === "document"
+                ? (String(partRecord.fileName ?? "") || resolved.fileName)
+                : resolved.fileName;
+              const entryName = stageKelivoAttachment(attachments, resolved.sourcePath, displayName);
+              if (!entryName) {
+                skippedAttachmentParts += 1;
+                continue;
+              }
+              const uri = kelivoFileUri(entryName);
+              if (part.type === "image") {
+                kind = "image";
+                payload = safeJson({ uri });
+              } else if (part.type === "document") {
+                kind = "file";
+                payload = safeJson({
+                  uri,
+                  name: String(partRecord.fileName ?? "") || resolved.fileName,
+                  mime: String(partRecord.mime ?? "") || resolved.mime || "application/octet-stream",
+                });
+              } else {
+                kind = "file";
+                payload = safeJson({
+                  uri,
+                  name: null,
+                  mime: String(partRecord.mime ?? "") || (part.type === "video" ? "video/*" : "audio/*"),
+                });
+              }
             } else {
-              skippedAttachmentParts += 1;
+              // loading 等瞬态 part 不导出
               continue;
             }
             insertPart.run(
@@ -584,9 +780,9 @@ function buildKelivoDatabase(
             );
             ordinal += 1;
           }
-          if (ordinal === 0) {
-            // 纯附件消息：给 Kelivo 一个可见占位，避免出现“空消息”。
-            insertPart.run(conversation.id, messageId, 0, "text", "[附件未包含在 Kelivo 备份中]", createdUs2, finishedUs);
+          if (role === "ASSISTANT") {
+            lastAssistantId = messageId;
+            lastAssistantOrdinal = ordinal;
           }
         }
       }
@@ -633,7 +829,14 @@ function buildKelivoDatabase(
       ).run("hive_import_complete", "true");
     })();
 
-    return { conversationCount, messageCount, skippedAttachmentParts };
+    return {
+      conversationCount,
+      messageCount,
+      skippedAttachmentParts,
+      attachmentEntries: include.attachments
+        ? [...include.attachments.entries.entries()].map(([entryName, path]) => ({ entryName, path }))
+        : [],
+    };
   } finally {
     // close(true) 才会让 Windows 释放独占句柄；否则 PowerShell 打包时
     // 报 “kelivo.db is being used by another process”。
@@ -644,24 +847,48 @@ function buildKelivoDatabase(
 /** 生成 Kelivo 兼容备份 zip。 */
 export function createKelivoBackupZipToPath(targetZipPath: string): KelivoExportResult {
   const stageDir = join(tempDir(), `rikkahub-kelivo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  const dbDir = join(stageDir, "database");
-  mkdirSync(dbDir, { recursive: true });
+  mkdirSync(stageDir, { recursive: true });
   try {
     // 统一「同步选项」：Kelivo 包与桌面端备份包共用一份 backupScope，并同样服从
     //「全部数据」模式；先算裁剪后的设置副本，外层 settings.json 与内层 kelivo.db
     // 都只写这份，避免两层数据不一致。
     const scope: BackupScope = resolveBackupScope(state.settings);
-    const settings = applyBackupScopeToSettings(state.settings, scope);
-    const dbPath = join(dbDir, "kelivo.db");
+    let settings = applyBackupScopeToSettings(state.settings, scope);
+    const includeChats = scope.conversations === true;
+    const includeFiles = includeChats && scope.attachments === true;
+    // 只有导出对话时才需要数据库与助手：会话必须挂在助手上，缺省时补一个会同步写进
+    // settings.json 的兜底助手，保证外层配置与库内 assistant_rows / assistant_id 一致。
+    if (includeChats && (settings.assistants ?? []).length === 0) {
+      const fallback = { ...defaultAssistant(), id: Bun.randomUUIDv7(), name: "RikkaHub" };
+      settings = { ...settings, assistants: [fallback] };
+    }
     const refs = mapModelRefs(settings);
-    const counts = buildKelivoDatabase(dbPath, refs, settings, {
-      conversations: scope.conversations,
-      memories: scope.memories,
-      searchServices: scope.searchServices,
-    });
+    const attachmentStage: KelivoAttachmentStage | null = includeFiles ? {
+      includeFiles: true,
+      stageDir,
+      bySource: new Map(),
+      entries: new Map(),
+      usedNames: new Set(),
+    } : null;
+    let counts = { conversationCount: 0, messageCount: 0, skippedAttachmentParts: 0 };
+    let attachmentEntries: Array<{ entryName: string; path: string }> = [];
+    const dbDir = join(stageDir, "database");
+    const dbPath = join(dbDir, "kelivo.db");
+    if (includeChats) {
+      mkdirSync(dbDir, { recursive: true });
+      const built = buildKelivoDatabase(dbPath, refs, settings, {
+        conversations: true,
+        memories: scope.memories,
+        searchServices: scope.searchServices,
+        attachments: attachmentStage,
+      });
+      counts = built;
+      attachmentEntries = built.attachmentEntries;
+    }
 
     // settings.json —— Kelivo 的实体类别是 JSON 字符串，偏好是原生 JSON 值。
     const assistants = (settings.assistants ?? []).map((assistant) => kelivoAssistantPayload(assistant, refs));
+    const assistantIds = new Set((settings.assistants ?? []).map((assistant) => assistant.id));
     const providers = Object.fromEntries(
       (settings.providers ?? []).map((provider) => [chooseKelivoProviderKey(provider), kelivoProviderPayload(provider)]),
     );
@@ -685,34 +912,14 @@ export function createKelivoBackupZipToPath(targetZipPath: string): KelivoExport
     });
     const searchServices = searchExport.map((entry) => entry.payload);
     const exportedSearchSelected = Math.max(0, searchExport.findIndex((entry) => entry.sourceIndex === (settings.searchServiceSelected ?? 0)));
-    const memories = memoryStore.exportFlatActive().map((memory) => {
-      const assistantId = memory.assistantId === GLOBAL_MEMORY_ID || !assistants.some((item) => item.id === memory.assistantId)
-        ? null
-        : memory.assistantId;
-      const scope = assistantId ? "assistant" : "global";
-      const id = `mem_${memory.id}`;
-      const createdAt = memory.createdAt * 1000;
-      const updatedAt = Math.max(createdAt, memory.updatedAt * 1000);
-      return {
-        id,
-        scope,
-        assistantId,
-        type: "workflow",
-        status: "active",
-        content: memory.content,
-        source: "manual",
-        relatedIds: [],
-        createdAt,
-        updatedAt,
-      };
-    });
+    // 记忆与库内 memory_entry_rows 同源同范围：关闭 memories 时设置文件也不得携带。
+    const memories = scope.memories ? collectKelivoMemories(assistantIds) : [];
     const selectedRef = settings.chatModelId ? refs.get(settings.chatModelId) ?? null : null;
     const fastRef = settings.fastModelId ? refs.get(settings.fastModelId) ?? null : null;
+    const fallbackAssistantId = (settings.assistants ?? [])[0]?.id ?? null;
     const preferences: Record<string, unknown> = {
       providers_order_v1: (settings.providers ?? []).map((provider) => provider.id),
-      current_assistant_id_v1: (settings.assistants ?? []).some((assistant) => assistant.id === settings.assistantId)
-        ? settings.assistantId
-        : null,
+      current_assistant_id_v1: assistantIds.has(settings.assistantId) ? settings.assistantId : fallbackAssistantId,
       selected_model_v1: modelRefString(selectedRef),
       title_model_v1: modelRefString(fastRef),
       suggestion_model_v1: modelRefString(fastRef),
@@ -762,22 +969,27 @@ export function createKelivoBackupZipToPath(targetZipPath: string): KelivoExport
     const settingsPath = join(stageDir, "settings.json");
     writeFileSync(settingsPath, safeJson(settingsJson));
 
-    const dbMeta = hashFile(dbPath);
-    const settingsMeta = hashFile(settingsPath);
-    const manifest = {
+    const entries: Record<string, { bytes: number; sha256: string }> = {
+      "settings.json": hashFile(settingsPath),
+    };
+    if (includeChats) entries["database/kelivo.db"] = hashFile(dbPath);
+    for (const attachment of attachmentEntries) {
+      entries[attachment.entryName] = hashFile(attachment.path);
+    }
+    const manifest: Record<string, unknown> = {
       format: "kelivo-backup",
       formatVersion: KELIVO_BACKUP_FORMAT_VERSION,
       minimumReadableFormatVersion: KELIVO_MINIMUM_READABLE_FORMAT,
-      payloadKind: "sqlite",
+      payloadKind: includeChats ? "sqlite" : "settings-only",
       createdAtUtc: new Date().toISOString(),
       appVersion: `rikkahub-pc-${APP_VERSION}`,
-      includeChats: scope.conversations,
-      includeFiles: false,
+      includeChats,
+      includeFiles,
       secretsIncluded: true,
       scope: {
         // 与桌面端「同步选项」一一对应：关掉哪一类，manifest 自述里也不声称包含它。
-        chats: scope.conversations,
-        files: false,
+        chats: includeChats,
+        files: includeFiles,
         assistants: scope.assistants,
         providers: scope.models,
         mcp: false,
@@ -792,17 +1004,16 @@ export function createKelivoBackupZipToPath(targetZipPath: string): KelivoExport
         speechServices: false,
         settings: true,
       },
-      database: {
-        entry: "database/kelivo.db",
-        schemaVersion: KELIVO_SCHEMA_VERSION,
-        minimumReadableSchemaVersion: KELIVO_MINIMUM_READABLE_SCHEMA,
-        conversationCount: counts.conversationCount,
-        messageCount: counts.messageCount,
-      },
-      entries: {
-        "database/kelivo.db": dbMeta,
-        "settings.json": settingsMeta,
-      },
+      ...(includeChats ? {
+        database: {
+          entry: "database/kelivo.db",
+          schemaVersion: KELIVO_SCHEMA_VERSION,
+          minimumReadableSchemaVersion: KELIVO_MINIMUM_READABLE_SCHEMA_VERSION,
+          conversationCount: counts.conversationCount,
+          messageCount: counts.messageCount,
+        },
+      } : {}),
+      entries,
     };
     writeFileSync(join(stageDir, "manifest.json"), safeJson(manifest));
 
@@ -813,6 +1024,7 @@ export function createKelivoBackupZipToPath(targetZipPath: string): KelivoExport
       conversationCount: counts.conversationCount,
       messageCount: counts.messageCount,
       skippedAttachmentParts: counts.skippedAttachmentParts,
+      attachmentCount: attachmentEntries.length,
     };
   } finally {
     try { rmSync(stageDir, { recursive: true, force: true }); } catch { /* best-effort */ }

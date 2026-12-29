@@ -1,6 +1,6 @@
 // api/search-service-selection.test.ts — 设置页对搜索服务的增删不劫持「对话正在用的搜索服务」。
-// 当前服务只由主界面搜索选择器(settings/search/service)切换;新建只追加,删除时当前服务
-// 仍在则跟着它走(下标随删除前移),删的正是它才换到补位项。
+// 当前服务只由主界面搜索选择器(settings/search/service)切换;新建置顶(下标顺延,当前服务
+// 仍是同一个),删除时当前服务仍在则跟着它走(下标随删除前移),删的正是它才换到补位项。
 import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,11 +33,16 @@ beforeEach(() => {
 });
 
 describe("搜索服务增删与全局当前服务", () => {
-  test("新建服务不改当前服务", async () => {
+  test("新建服务置顶且不改当前服务", async () => {
     const res = await call("POST", "settings/search/service/detail", { id: "e", type: "exa", name: "e" });
     expect(res?.status).toBe(200);
     expect(state.settings.searchServices).toHaveLength(5);
-    expect(state.settings.searchServiceSelected).toBe(2);
+    // 新建置顶:[a,b,c,d] → [e,a,b,c,d]。
+    expect(String((state.settings.searchServices[0] as { id?: string }).id)).toBe("e");
+    // 当前服务(c,原下标 2)顺延到 3,仍指向同一个。
+    expect(state.settings.searchServiceSelected).toBe(3);
+    const current = state.settings.searchServices[state.settings.searchServiceSelected] as { id: string };
+    expect(current.id).toBe("c");
   });
 
   test("删除当前服务之前的项,当前服务仍是同一个", async () => {

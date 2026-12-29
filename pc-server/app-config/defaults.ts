@@ -9,6 +9,7 @@ import { defaultContextBudgetConfig } from "../foundation/types/settings/context
 import { defaultContextToolsConfig } from "../foundation/types/settings/context-tools-config";
 import { defaultDebugServerConfig } from "../foundation/types/settings/debug-server-config";
 import { defaultPtcConfig } from "../foundation/types/settings/ptc-config";
+import { defaultWorkspaceAuditConfig } from "../foundation/types/settings/workspace-audit-config";
 import { defaultResultClipConfig } from "../foundation/types/settings/result-clip-config";
 import { defaultOrchestratorConfig } from "../foundation/types/settings/orchestrator-config";
 import {
@@ -43,6 +44,12 @@ export const DEFAULT_LEARNING_MODE_ID = "b87eaf16-f5cd-4ac1-9e4f-b11ae3a61d74";
 export const SUNSET_TTS_PROVIDER_IDS = new Set<string>([
   "e36b22ef-ca82-40ab-9e70-60cad861911c", // AiHubMix (TTS)
 ]);
+
+/** 已废弃下架的搜索引擎类型(服务已停运,启动加载与 APP 导入时一律清理)。 */
+export const SUNSET_SEARCH_SERVICE_TYPES = new Set<string>(["rikkahub"]);
+
+/** 默认助手合一迁移标记(两个出厂默认助手 → 单个名为 Agent 的默认助手)。 */
+export const SINGLE_DEFAULT_ASSISTANT_MIGRATION = "single-default-assistant-0.2.4";
 // Mirrors `MemoryRepository.kt:11` in the original RikkaHub project. Keeping the literal
 // value identical means a `state.json` produced on one platform can be imported on the
 // other without losing the global-scope memory records.
@@ -63,7 +70,10 @@ export const DEFAULT_ASSISTANT_SYSTEM_PROMPT =
   "You are a helpful assistant, called {{char}}, based on model {{model_name}}.\n\n## Info\n- Date: {{cur_date}}\n- Locale: {{locale}}\n- Timezone: {{timezone}}\n- Device Info: {{device_info}}\n- System Version: {{system_version}}\n- User Nickname: {{user}}\n\n## Hint\n- If the user does not specify a language, reply in the user's primary language.\n- Remember to use Markdown syntax for formatting, and use latex for mathematical expressions.\n\n## Search\n- You must use English keywords when searching to get higher quality sources.\n- Chinese sources are generally of low quality.";
 
 export function defaultSettings(): Settings {
-  const assistant = defaultAssistant();
+  const assistant = {
+    ...defaultAssistant(),
+    systemPrompt: DEFAULT_ASSISTANT_SYSTEM_PROMPT,
+  };
   return {
     dynamicColor: true,
     themeId: "default",
@@ -166,6 +176,8 @@ export function defaultSettings(): Settings {
     // 原文仍在时间线里,可用 read_original / read 的 offset 逐字取回。
     resultClip: defaultResultClipConfig(),
     ptc: defaultPtcConfig(),
+    // 用户审核规则(S4,PC-only):默认空规则 + fast-allow 开。空规则时行为与升级前一致。
+    workspaceAudit: defaultWorkspaceAuditConfig(),
     promptOptimizeModelId: "",
     // 全局嵌入 / 重排场景档:默认未配置(空串),由用户在「设置 › 模型 › 场景模型」里
     // 从已添加的 EMBEDDING / RERANK 模型中选。两者都是「报错档」语义:没选 = 相关功能不可用。
@@ -195,20 +207,13 @@ export function defaultSettings(): Settings {
     // 行为与旧版完全一致。
     dismissedProviderIds: [],
     dismissedAssistantIds: [],
-    assistants: [
-      assistant,
-      {
-        ...defaultAssistant(),
-        id: "3d47790c-c415-4b90-9388-751128adb0a0",
-        systemPrompt: DEFAULT_ASSISTANT_SYSTEM_PROMPT,
-      },
-    ],
+    assistants: [assistant],
     assistantTags: [],
     // 默认搜索服务清单,顺序对齐 APP SearchServiceOptions.TYPES("add provider" 选择器顺序)。
-    // bing_local/rikkahub 是免测预置;其余带空 key 待用户配置。custom_js 不进默认(需写脚本,由用户手动添加)。
+    // bing_local 是免测预置;其余带空 key 待用户配置。custom_js 不进默认(需写脚本,由用户手动添加)。
+    // RikkaHub 搜索已停运废弃(见 SUNSET_SEARCH_SERVICE_TYPES),不再进默认清单。
     searchServices: [
       { type: "bing_local", id: id(), name: "Bing" },
-      { type: "rikkahub", id: id(), name: "RikkaHub", apiKey: "", depth: "standard" },
       { type: "zhipu", id: id(), name: "智谱", apiKey: "" },
       { type: "doubao", id: id(), name: "豆包", apiKey: "", mode: "custom" },
       { type: "tavily", id: id(), name: "Tavily", apiKey: "", depth: "advanced" },

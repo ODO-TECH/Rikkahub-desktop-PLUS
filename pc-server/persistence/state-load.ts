@@ -18,9 +18,11 @@ import {
   writeSlimStateJsonSyncForMemory,
 } from "./json-store";
 import { reportError } from "../observability/app-errors";
-import { getConversationsDb, migrateConversationsIntoDbBatched, openConversationsDb, resetConversationsDbTo } from "../conversations";
+import { getConversationsDb, migrateConversationsIntoDbBatched, openConversationsDb, resetConversationsDbTo, DEFAULT_ASSISTANT_ID } from "../conversations";
 import { setStartupPhase } from "../foundation/startup-gate";
-import { countConversations } from "../conversations/read-queries";
+import { countConversations, countConversationsByAssistant } from "../conversations/read-queries";
+import { DEFAULT_ASSISTANT_NAME, SECOND_DEFAULT_ASSISTANT_ID } from "../assistants";
+import { reconcileSingleDefaultAssistant } from "../assistants/default-migration";
 import { GLOBAL_MEMORY_ID, memoryStore } from "../memory";
 import { memorySqlReady } from "../memory/sqlite";
 import { normalizeMemoryVectorSettings } from "../memory/vector-settings";
@@ -50,15 +52,16 @@ import { normalizeContextBudgetConfig } from "../foundation/types/settings/conte
 import { normalizeContextToolsConfig } from "../foundation/types/settings/context-tools-config";
 import { normalizeDebugServerConfig } from "../foundation/types/settings/debug-server-config";
 import { normalizePtcConfig } from "../foundation/types/settings/ptc-config";
+import { normalizeWorkspaceAuditConfig } from "../foundation/types/settings/workspace-audit-config";
 import { normalizeResultClipConfig } from "../foundation/types/settings/result-clip-config";
 import { normalizeWorkspaceToolsConfig } from "../foundation/types/settings/workspace-tools-config";
 import { normalizeImAccess } from "../im/config";
-import { ensureBuiltinMcpServers } from "../tools/mcp-builtin";
+import { BUILTIN_MOEGIRL_SKILL_MIGRATION, BUILTIN_MOEGIRL_SKILL_NAME, ensureBuiltinSkills } from "../tools/builtin-skills";
 import { hashFileSha256, rewriteAndroidFileUrlsDeep, rewritePcFileUrlsDeep } from "../backup/file-refs";
 import { writeExtractedTextSidecar } from "../files/index";
 import { rebuildFtsFromNodeTable } from "../conversations/fts";
 import { normalizeRequestStats } from "../api/logs";
-import { DEFAULT_ASSISTANT_SYSTEM_PROMPT, SUNSET_TTS_PROVIDER_IDS, defaultSettings, defaultState } from "../app-config/defaults";
+import { DEFAULT_ASSISTANT_SYSTEM_PROMPT, SINGLE_DEFAULT_ASSISTANT_MIGRATION, SUNSET_SEARCH_SERVICE_TYPES, SUNSET_TTS_PROVIDER_IDS, defaultSettings, defaultState } from "../app-config/defaults";
 import {
   DEFAULT_COMPRESS_PROMPT,
   DEFAULT_OCR_PROMPT,
@@ -163,6 +166,10 @@ export function normalizeState(input: Partial<State>): State {
   normalized.settings.ptc = normalizePtcConfig(
     (parsedSettings as unknown as Record<string, unknown>).ptc,
   );
+  // 用户审核规则(S4,PC-only):老 state 无此键 → 空规则 + fast-allow 开(行为与升级前一致)。
+  normalized.settings.workspaceAudit = normalizeWorkspaceAuditConfig(
+    (parsedSettings as unknown as Record<string, unknown>).workspaceAudit,
+  );
   normalized.settings.dismissedProviderIds = uniqueStrings(getStringArray(normalized.settings.dismissedProviderIds));  normalized.settings.dismissedAssistantIds = uniqueStrings(getStringArray(normalized.settings.dismissedAssistantIds));
   const dismissedProviderIds = new Set(normalized.settings.dismissedProviderIds);
   const dismissedAssistantIds = new Set(normalized.settings.dismissedAssistantIds);
@@ -182,6 +189,15 @@ export function normalizeState(input: Partial<State>): State {
   normalized.settings.assistants = mergeById(
     normalized.settings.assistants ?? [],
     defaults.assistants.filter((item) => !dismissedAssistantIds.has(item.id)),
+  );
+  // 默认助手命名迁移(D7/R1-11 同纪律):此前出厂 name 为空串(界面回退"默认助手"),
+  // 现统一默认命名为 "Agent"。仅当命中两个出厂默认助手 ID 且 name 为空时回填,用户自定义名称
+  // 不动;幂等,恢复旧备份或 APP 导入的空名默认助手也会自动对齐。
+  const defaultAssistantIds = new Set([DEFAULT_ASSISTANT_ID, SECOND_DEFAULT_ASSISTANT_ID]);
+  normalized.settings.assistants = normalized.settings.assistants.map((assistant) =>
+    defaultAssistantIds.has(assistant.id) && !String(assistant.name ?? "").trim()
+      ? { ...assistant, name: DEFAULT_ASSISTANT_NAME }
+      : assistant,
   );
   // D7(复查):默认提示词曾把秒级 "Time: {{cur_datetime}}" 改为天级 "Date: {{cur_date}}"
   // (a63d46b,秒级时间让 system 每条消息都变、前缀缓存从该行起全部失效),但存量用户的
@@ -454,9 +470,24 @@ export function normalizeState(input: Partial<State>): State {
   );
   const dismissedSearchTypes = new Set(normalized.settings.dismissedSearchServiceTypes);
   const searchTypeOf = (service: JsonValue) => String((service as Record<string, JsonValue>).type ?? "").toLowerCase();
-  normalized.settings.searchServices = normalized.settings.searchServices?.length
-    ? normalized.settings.searchServices
-    : defaults.searchServices.filter((service) => !dismissedSearchTypes.has(searchTypeOf(service)));
+  // 已废弃搜索引擎清理(见 SUNSET_SEARCH_SERVICE_TYPES,如 rikkahub):无论是否跑过目录收纳迁移,
+  // 存量 state 或旧备份里的废弃条目一律移除,并按原选中项 id 重算 searchServiceSelected 下标防漂移。
+  {
+    const rawServices = Array.isArray(normalized.settings.searchServices)
+      ? (normalized.settings.searchServices as Array<Record<string, JsonValue>>)
+      : [];
+    const prevSelectedIdx = Number(normalized.settings.searchServiceSelected ?? 0);
+    const prevSelectedId = String(rawServices[prevSelectedIdx]?.id ?? "");
+    const activeServices = rawServices.filter((service) => !SUNSET_SEARCH_SERVICE_TYPES.has(searchTypeOf(service)));
+    const nextServices = activeServices.length
+      ? activeServices
+      : (defaults.searchServices.filter((service) => !dismissedSearchTypes.has(searchTypeOf(service))) as Array<Record<string, JsonValue>>);
+    const nextSelectedIdx = prevSelectedId
+      ? Math.max(0, nextServices.findIndex((service) => String(service.id ?? "") === prevSelectedId))
+      : 0;
+    normalized.settings.searchServices = nextServices;
+    normalized.settings.searchServiceSelected = Math.min(Math.max(0, nextSelectedIdx), Math.max(0, nextServices.length - 1));
+  }
   normalized.settings.webDavConfig = normalizeWebDavConfig(normalized.settings.webDavConfig);
   normalized.settings.s3Config = normalizeS3Config(normalized.settings.s3Config);
   // 特性 B:媒体供应商切片。老 state 无字段 → 空数组/未配置/默认模型 null,行为与旧版一致。
@@ -479,7 +510,6 @@ export function normalizeState(input: Partial<State>): State {
   normalized.settings.backupAllData = normalized.settings.backupAllData !== false;
   // Kelivo 兼容包只按细项生成：开着 Kelivo 导出就锁死逐项模式，避免「完整 zip + 半套
   // Kelivo 包」的错位组合；关掉 Kelivo 后可再开完整备份。
-  if (normalized.settings.exportKelivoBackup) normalized.settings.backupAllData = false;
   // 桌面端备份内容选择：旧 state 无字段时补齐默认(全开)，逐键回退——半截对象不能让某项变成
   // undefined，导出侧按它决定哪些条目进 zip。
   const backupDefaults = defaults.backupScope;
@@ -575,12 +605,45 @@ export function normalizeState(input: Partial<State>): State {
       return clone as JsonValue;
     });
   }
-  // 内置 MCP 服务器(@rikkahub/fetch):进程内传输,每次装载播回列表首位。用户能关
-  // (总开关与逐工具开关都继承原值),但删不掉——删了下次装载还会出现。备份恢复与安卓
-  // 导入同样经过本函数,所以这三条入口都自带播种。
-  normalized.settings.mcpServers = ensureBuiltinMcpServers(
-    Array.isArray(normalized.settings.mcpServers) ? normalized.settings.mcpServers : [],
-  );
+  // 不再内置任何 MCP 工具:清理历史版本注入的进程内 MCP(@rikkahub/fetch、@rikkahub/moegirl)。
+  // 萌娘百科检索改由内置 skill「moegirl-wiki」承担。备份恢复与安卓导入同样经过本函数。
+  const legacyBuiltinMcpIds = new Set(["builtin_fetch", "builtin_moegirl"]);
+  normalized.settings.mcpServers = (Array.isArray(normalized.settings.mcpServers) ? normalized.settings.mcpServers : [])
+    .filter((server) => {
+      if (!server || typeof server !== "object" || Array.isArray(server)) return true;
+      const record = server as Record<string, unknown>;
+      return record.type !== "builtin" && !legacyBuiltinMcpIds.has(String(record.id ?? ""));
+    });
+  try {
+    ensureBuiltinSkills();
+  } catch {
+    // skill 播种失败不阻断 state 装载；下次装载会重试。
+  }
+  const stripLegacyMcpFromAssistant = (assistant: State["settings"]["assistants"][number]) => {
+    if (!Array.isArray(assistant.mcpServers)) return assistant;
+    return {
+      ...assistant,
+      mcpServers: assistant.mcpServers.filter((id) => !legacyBuiltinMcpIds.has(String(id))),
+    };
+  };
+  const migrationsBeforeMoegirlSkill = Array.isArray(normalized.appliedMigrations) ? normalized.appliedMigrations : [];
+  if (!migrationsBeforeMoegirlSkill.includes(BUILTIN_MOEGIRL_SKILL_MIGRATION)) {
+    // 一次性迁移：旧版所有助手默认可用内置萌百 MCP，迁移后默认启用同名内置 skill，
+    // 之后用户可在技能设置里自行关闭（迁移标记保证不会又被加回来）。
+    normalized.settings.assistants = normalized.settings.assistants.map((assistant) => {
+      const cleaned = stripLegacyMcpFromAssistant(assistant);
+      const enabled = Array.isArray(cleaned.enabledSkills) ? cleaned.enabledSkills : [];
+      return {
+        ...cleaned,
+        enabledSkills: enabled.includes(BUILTIN_MOEGIRL_SKILL_NAME)
+          ? enabled
+          : [...enabled, BUILTIN_MOEGIRL_SKILL_NAME],
+      };
+    });
+    normalized.appliedMigrations = [...migrationsBeforeMoegirlSkill, BUILTIN_MOEGIRL_SKILL_MIGRATION];
+  } else {
+    normalized.settings.assistants = normalized.settings.assistants.map(stripLegacyMcpFromAssistant);
+  }
   return normalized;
 }
 
@@ -678,10 +741,66 @@ export async function loadState(): Promise<State> {
   repairRelocatedFilePaths(state);
   migrateExtractedTextToSidecars(state);
   await migrateFileDedupIfNeeded(state);
+  applySingleDefaultAssistantMigration(state);
   sweepStaleStateTempFiles(); // 1-4:此刻本进程尚未开始任何原子写,清扫安全
   sweepAgedRecoveryArchives(); // R1-2 ③:.applied 归档(已采用的 recovery)超龄 30 天清扫
   return state;
 }
+
+/** 在会话活库与记忆存储均已装载就绪后,执行默认助手合一整理并刷新记忆层的助手名快照。 */
+export function applySingleDefaultAssistantMigration(
+  stateObj: State,
+  options?: { androidImportGuardOnly?: boolean },
+): boolean {
+  const conversationCountsByAssistant = new Map<string, number>();
+  const db = getConversationsDb();
+  if (db) {
+    try {
+      for (const row of countConversationsByAssistant(db)) {
+        conversationCountsByAssistant.set(row.assistantId, (conversationCountsByAssistant.get(row.assistantId) ?? 0) + row.count);
+      }
+    } catch {
+      // 活库查询异常时回退内存会话列表(保守容错,不中断启动或恢复)
+    }
+  }
+  if (Array.isArray(stateObj.conversations)) {
+    for (const conv of stateObj.conversations) {
+      const aid = String(conv?.assistantId ?? "").trim();
+      if (aid) conversationCountsByAssistant.set(aid, (conversationCountsByAssistant.get(aid) ?? 0) + 1);
+    }
+  }
+
+  const memoryAssistantIds = new Set<string>();
+  for (const group of memoryStore.assistantGroups) {
+    if (group.assistantId && Array.isArray(group.memories) && group.memories.length > 0) {
+      memoryAssistantIds.add(group.assistantId);
+    }
+  }
+  for (const pending of memoryStore.pending) {
+    if (pending.assistantId) memoryAssistantIds.add(pending.assistantId);
+  }
+  if (Array.isArray(stateObj.memories)) {
+    for (const mem of stateObj.memories) {
+      const aid = String(mem?.assistantId ?? "").trim();
+      if (aid && aid !== GLOBAL_MEMORY_ID && aid !== "global") {
+        memoryAssistantIds.add(aid);
+      }
+    }
+  }
+
+  const changed = reconcileSingleDefaultAssistant(
+    stateObj,
+    { conversationCountsByAssistant, memoryAssistantIds },
+    options,
+  );
+  if (changed) {
+    memoryStore.refreshAssistantNames(stateObj.settings.assistants);
+  }
+  return changed;
+}
+
+// 导出以便测试与备份层引用
+export { SINGLE_DEFAULT_ASSISTANT_MIGRATION };
 
 /** 瞬时 IO 错误的指数退避重读(100ms→200ms→400ms)。JSON.parse 的 SyntaxError
  *  语义上是"读到了但内容坏了",原样外抛由调用方走损坏恢复链——重试帮不了它。

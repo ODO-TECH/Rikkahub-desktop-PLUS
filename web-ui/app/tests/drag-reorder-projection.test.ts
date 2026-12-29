@@ -169,6 +169,39 @@ describe("拖拽排序投影架构", () => {
     expect(SOURCE).toContain('document.body.style.userSelect = "none"');
     // 清理必须还原 user-select(否则整页永久禁选)。
     const cleanup = bodyOf(/s\.cleanup = \(\) => /);
-    expect(cleanup).toContain("document.body.style.userSelect = previousUserSelect");
+   expect(cleanup).toContain("document.body.style.userSelect = previousUserSelect");
+ });
+
+  test("自动滚动不得闭包起拖时的旧 clientY(滚动回弹把被拖行钉在原地)", () => {
+    // 实测事故:起拖点落在滚动容器底部 32px 边缘带(列表滚到底时最后一行的把手就在带内)
+    // 时 autoScrollTick 每帧以起拖时闭包的 clientY 调 dragMove → pointerShift 恒 0 → 投影/
+    // 位移每帧被重置回起点,被拖行「拖不动」,且自动滚动时位移不补滚动量、行不跟手。
+    const tick = bodyOf(/function autoScrollTick\s*\(/);
+    // 签名不得再收 clientY 参数(收参数就会有人传旧坐标)。
+    expect(tick.split("{")[0]).not.toContain("clientY");
+    expect(tick).toContain("s.pointerY");
+    expect(tick).not.toContain("autoScrollTick(s, ");
+    // dragMove 要记住最新指针 Y,并补上容器滚动量。
+    const move = bodyOf(/function dragMove\s*\([^)]*\)/);
+    expect(move).toContain("s.pointerY = clientY");
+    expect(move).toContain("scrollTop - s.startScrollTop");
+    // 起拖启动 rAF 时不得把 clientY 闭包进去。
+   expect(SOURCE).not.toContain("autoScrollTick(s, clientY)");
+   expect(SOURCE).toContain("startScrollTop");
+ });
+
+  test("位移夹在首末槽之间、自动滚动锁在真实可滚底(末位行不许再被往下拖出列表)", () => {
+    // 实测事故:被拖行的 translate 会撑大滚动容器的可滚动溢出 → 拖末位行往下/贴近底边时,
+    // 行一路飘出列表、容器滚进内容底下的空白区(松手又弹回)。位移与滚动都要夹住。
+    const move = bodyOf(/function dragMove\s*\([^)]*\)/);
+    expect(move).toContain("Math.max(s.minShift, Math.min(s.maxShift,");
+    const begin = bodyOf(/const begin = /);
+    expect(begin).toContain("maxScrollTop: scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0");
+    expect(begin).toContain("minShift: from > 0 ? -from * step : 0");
+    expect(begin).toContain("maxShift: from < rows.length - 1 ? (rows.length - 1 - from) * step : 0");
+    const tick = bodyOf(/function autoScrollTick\s*\(/);
+    expect(tick).toContain("s.maxScrollTop");
+    const drop = bodyOf(/function dropSlotAt\s*\([^)]*\)/);
+    expect(drop).toContain("Math.min(count - 1, Math.max(0, s.from + n))");
   });
 });

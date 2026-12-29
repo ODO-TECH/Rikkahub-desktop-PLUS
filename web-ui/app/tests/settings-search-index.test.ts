@@ -202,9 +202,9 @@ describe("打分", () => {
 
   test("标题全等 > 前缀 > 包含", () => {
     const results = searchSettings("代理", zhT);
-    expect(results[0]).toMatchObject({ title: "代理", score: 4 }); // 页面「代理」
-    expect(results.find((r) => r.title === "代理模式")?.score).toBe(3);
-    expect(results.find((r) => r.title === "当前代理")?.score).toBe(2);
+    expect(results[0]).toMatchObject({ title: "代理模式", score: 3 }); // 前缀命中
+    expect(results.find((r) => r.title === "当前代理")?.score).toBe(2); // 包含命中
+    expect(results.find((r) => r.title === "网络" && r.entry.page)?.score).toBe(0.5); // 页面靠同义词兜底
   });
 
   test("面包屑命中次于标题命中", () => {
@@ -216,7 +216,7 @@ describe("打分", () => {
 
   test("同义词兜底,大小写不敏感", () => {
     const results = searchSettings("vpn", zhT);
-    expect(results.map((r) => r.title)).toContain("代理");
+    expect(results.map((r) => r.title)).toContain("代理模式");
     expect(results.every((r) => r.score === 0.5)).toBe(true);
   });
 

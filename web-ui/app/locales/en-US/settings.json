@@ -39,9 +39,9 @@
     "subtitle": "Local settings",
     "general": "General",
     "assistants": "Assistants",
-    "models": "Models",
+    "models": "Default models & prompts",
     "media": "Media",
-    "network_search": "Web search",
+    "network_search": "Search services",
     "network": "Network",
     "extensions": "Extensions",
     "personalization": "Personalization",
@@ -56,7 +56,22 @@
     "close": "Close settings",
     "dialog_title": "Settings",
     "meta_title": "RikkaHub Desktop PLUS Settings",
-    "agent": "Agent"
+    "agent": "Agent",
+    "preferences": "Preferences",
+    "profile": "Profile",
+    "providers": "Providers",
+    "webserver": "Web server",
+    "im": "External access",
+    "usage": "Statistics",
+    "logs": "Request logs",
+    "group": {
+      "general": "General",
+      "services": "Models & services",
+      "extensions": "Extensions",
+      "data": "Data",
+      "experiments": "Experiments",
+      "about": "About"
+    }
   },
   "nav_search": {
     "placeholder": "Search settings",
@@ -149,16 +164,18 @@
     "models": {
       "providers": "Providers",
       "scenes": "Scene models",
-      "scene_settings": "Scene settings"
+      "scene_settings": "Scene settings",
+      "model": "Model",
+      "prompt": "Prompts"
     },
     "media": {
       "providers": "Generation services",
-      "storage": "Uploads & storage"
+      "storage": "Media storage"
     },
     "extensions": {
       "mcp": "MCP",
-      "skills": "Skills",
-      "injection": "Prompt injection",
+      "skills": "Agent Skills",
+      "injection": "Prompt",
       "quick": "Quick message templates",
       "ssh": "SSH",
       "workspace": "Workspace tools"
@@ -184,6 +201,12 @@
     "stats": {
       "usage": "Statistics",
       "logs": "Logs"
+    },
+    "preferences": {
+      "theme": "Theme",
+      "general": "General",
+      "interface": "Interface",
+      "network": "Network"
     }
   },
   "workspace": {
@@ -679,6 +702,20 @@
     "delete_confirm": "Delete the provider \"{{name}}\"?",
     "custom_name": "Custom provider",
     "custom_desc": "User-added OpenAI-compatible API",
+    "icon_label": "Icon",
+    "icon_choose": "Choose icon",
+    "icon_fetch": "Fetch from site",
+    "icon_fetching": "Fetching…",
+    "icon_fetched": "Site icon fetched",
+    "icon_fetch_failed": "Failed to fetch site icon",
+    "icon_fetch_need_url": "Enter a Base URL first",
+    "icon_auto": "Auto by name",
+    "icon_library_title": "Choose provider icon",
+    "icon_search_placeholder": "Search icon name…",
+    "icon_library_failed": "Failed to load icon library",
+    "icon_url_placeholder": "Custom icon URL (https://…)",
+    "icon_url_apply": "Use URL",
+    "icon_url_invalid": "Enter a valid http/https icon URL",
     "get_key": "Get API Key",
     "get_key_title": "Go to the provider's website to get an API key",
     "base_url_switched": "Base URL switched to {{url}}",
@@ -1971,7 +2008,7 @@
     "kelivo_none_selected": "Select at least one category to sync",
     "kelivo_import_confirm": "Import this Kelivo backup with the selected scope? Conversations with the same ID will be overwritten.",
     "kelivo_export_toggle": "Export a Kelivo-compatible backup",
-    "kelivo_export_toggle_desc": "Local and cloud (WebDAV / S3) backups will also include a package Kelivo can restore directly; while enabled, “All data” is locked off and export follows the itemized selection only",
+    "kelivo_export_toggle_desc": "Local and cloud (WebDAV / S3) backups will also include a package Kelivo can restore directly, following the current sync options; “All data” stays available. The Kelivo package carries API keys and other credentials in plaintext without encryption, so keep it secure",
     "kelivo_export_done": "Saved Kelivo-compatible backup: {{name}}",
     "kelivo_export_failed": "Failed to download the Kelivo-compatible backup",
     "kelivo_cloud_uploaded": "Uploaded Kelivo-compatible backup: {{name}}",
@@ -1985,7 +2022,6 @@
     "sync_options_selected": "{{count}} / 12 selected",
     "sync_options_full": "Full backup",
     "sync_options_full_note": "“All data” matches the original desktop backup: settings, conversations, attachments, skills, fonts and more are packed in one go. Local, WebDAV and S3 backups below all use the full backup.",
-    "sync_options_kelivo_lock": "The Kelivo-compatible backup is on: it is generated from individual categories and cannot align with a full backup, so “All data” is locked off and only the itemized selection below is exported. Turn off the Kelivo-compatible backup to re-enable full backup.",
     "sync_all": "All data",
     "sync_all_desc": "Back up everything at once, like the original desktop app; uncheck to choose categories individually",
     "backup_scope_attachments": "Attachments",
@@ -2285,5 +2321,26 @@
     "preview_en_text": "The quick brown fox jumps 0123456789",
     "preview_cjk_text": "山映斜阳天接水，芳草无情，更在斜阳外。",
     "preview_mixed_text": "Hello 你好, RikkaHub 2026 mixed-script Test 测试."
+  },
+  "theme": {
+    "mode_title": "Color mode",
+    "mode_system": "System",
+    "mode_light": "Light",
+    "mode_dark": "Dark",
+    "builtin_title": "Color themes",
+    "custom_title": "Custom themes",
+    "custom_empty": "No custom themes yet",
+    "new_custom_theme": "New custom theme",
+    "edit_theme": "Edit theme",
+    "delete_theme": "Delete theme",
+    "theme_updated": "Theme updated",
+    "theme_created": "Theme created",
+    "theme_deleted": "Theme deleted",
+    "color_default": "Default",
+    "color_sakura": "Sakura",
+    "color_ocean": "Ocean",
+    "color_black": "Black",
+    "color_minimal": "Minimal",
+    "color_claude": "Claude"
   }
 }

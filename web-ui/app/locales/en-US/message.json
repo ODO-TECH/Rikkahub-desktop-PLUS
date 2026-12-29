@@ -217,5 +217,8 @@
     "find_title": "Find files: {{pattern}}",
     "ls": "List directory",
     "ls_title": "List directory: {{path}}"
+  },
+  "notice": {
+    "retry": "Retry"
   }
 }

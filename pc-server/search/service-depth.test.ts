@@ -9,10 +9,12 @@ import { describe, expect, test } from "bun:test";
 import { SEARCH_DEPTH_OPTIONS, resolveSearchDepth, searchDepthSpecOf } from "./service-depth";
 
 describe("深度登记表", () => {
-  test("只登记真正消费 depth 的三种服务", () => {
-    expect(Object.keys(SEARCH_DEPTH_OPTIONS).sort()).toEqual(["linkup", "rikkahub", "tavily"]);
+  test("只登记真正消费 depth 的两种服务", () => {
+    expect(Object.keys(SEARCH_DEPTH_OPTIONS).sort()).toEqual(["linkup", "tavily"]);
     expect(searchDepthSpecOf("exa")).toBeUndefined();
     expect(searchDepthSpecOf("custom_js")).toBeUndefined();
+    // rikkahub 已停运废弃:不再登记深度
+    expect(searchDepthSpecOf("rikkahub")).toBeUndefined();
   });
 
   test("缺省值必须在各自值域内", () => {
@@ -24,7 +26,7 @@ describe("深度登记表", () => {
     expect(resolveSearchDepth({ type: "tavily" })).toBe("advanced");
     expect(resolveSearchDepth({ type: "tavily", depth: "standard" })).toBe("advanced");
     expect(resolveSearchDepth({ type: "linkup", depth: "advanced" })).toBe("standard");
-    expect(resolveSearchDepth({ type: "rikkahub", depth: "deep" })).toBe("deep");
+    expect(resolveSearchDepth({ type: "rikkahub", depth: "deep" })).toBeUndefined();
     expect(resolveSearchDepth({ type: "zhipu", depth: "deep" })).toBeUndefined();
   });
 
@@ -32,6 +34,6 @@ describe("深度登记表", () => {
     const source = readFileSync(join(import.meta.dir, "index.ts"), "utf8");
     expect(source).not.toMatch(/service\.depth\s*\?\?/);
     expect(source).not.toMatch(/depth:\s*"standard"/);
-    expect(source.match(/resolveSearchDepth\(service\)/g)?.length ?? 0).toBeGreaterThanOrEqual(5);
+    expect(source.match(/resolveSearchDepth\(service\)/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
   });
 });

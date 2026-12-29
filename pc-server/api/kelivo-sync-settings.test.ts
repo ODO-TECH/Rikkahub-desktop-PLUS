@@ -25,6 +25,7 @@ async function post(body: Record<string, unknown>): Promise<Response | null> {
 beforeAll(() => {
   setState({
     settings: {
+      backupAllData: false,
       exportKelivoBackup: true,
       kelivoSyncOptions: {
         conversations: true,
@@ -54,6 +55,24 @@ describe("settings/kelivo-sync 持久化", () => {
     expect(state.settings.kelivoSyncOptions.worldBooks).toBe(false);
     expect(state.settings.kelivoSyncOptions.conversations).toBe(true);
     expect(state.settings.kelivoSyncOptions.searchServices).toBe(true);
+  });
+
+  test("开启 Kelivo 兼容备份不再强制关闭 backupAllData", async () => {
+    const setAllData = async (allData: boolean) => {
+      const url = new URL("http://127.0.0.1/api/settings/backup-scope");
+      const req = new Request(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allData }),
+      });
+      expect((await handleSettingsRoutes(req, url, "settings/backup-scope"))?.status).toBe(200);
+    };
+    await setAllData(true);
+    expect((await post({ exportKelivoBackup: true }))?.status).toBe(200);
+    expect(state.settings.exportKelivoBackup).toBe(true);
+    expect(state.settings.backupAllData).toBe(true);
+    await setAllData(false);
+    await post({ options: { models: false } });
   });
 
   test("非布尔值被忽略，不覆盖现值", async () => {

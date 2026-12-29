@@ -10,6 +10,7 @@ export type {
   DocumentPart,
   ReasoningPart,
   ToolPart,
+  NoticePart,
   LoadingPart,
   ToolErrorOutput,
   ToolPendingOutput,

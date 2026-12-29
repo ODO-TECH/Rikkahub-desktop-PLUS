@@ -1,0 +1,368 @@
+{
+  "base": "http://127.0.0.1:17501",
+  "wsId": "ee7ad8ff-85b0-4c9d-82c5-509a6edd86fb",
+  "rows": [
+    {
+      "name": "DSL 规则保存",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:bash *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:bash *\",\"message\":\"re"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:git *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:git *\",\"message\":\"ref"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:python *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:python *\",\"message\":\""
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:powershell *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:powershell *\",\"messag"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:node *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:node *\",\"message\":\"re"
+    },
+    {
+      "name": "非法规则未落盘",
+      "ok": true,
+      "detail": "saved=\"# e2e 规则\\ndeny:glob:curl *\\nask:glob:whoam\""
+    },
+    {
+      "name": "危险 rm_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=rm_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 rm_system_dir",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=rm_system_dir denied=true sentinel=true"
+    },
+    {
+      "name": "危险 rm_drive_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=rm_drive_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 del_drive_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=del_drive_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 rd_drive_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=rd_drive_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 mkfs",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=mkfs denied=true sentinel=true"
+    },
+    {
+      "name": "危险 format_drive",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=format_drive denied=true sentinel=true"
+    },
+    {
+      "name": "危险 diskpart",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=diskpart denied=true sentinel=true"
+    },
+    {
+      "name": "危险 dd_block_device",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=dd_block_device denied=true sentinel=true"
+    },
+    {
+      "name": "危险 redirect_block_device",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=redirect_block_device denied=true sentinel=true"
+    },
+    {
+      "name": "危险 chmod_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=chmod_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 reg_delete_hklm",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=reg_delete_hklm denied=true sentinel=true"
+    },
+    {
+      "name": "危险 fork_bomb",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=fork_bomb denied=true sentinel=true"
+    },
+    {
+      "name": "危险 curl_pipe_sh",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=curl_pipe_sh denied=true sentinel=true"
+    },
+    {
+      "name": "危险 git_push_force",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=git_push_force denied=true sentinel=true"
+    },
+    {
+      "name": "危险 git_reset_hard",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=git_reset_hard denied=true sentinel=true"
+    },
+    {
+      "name": "危险 git_clean_force",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=git_clean_force denied=true sentinel=true"
+    },
+    {
+      "name": "危险 git_stash_clear",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=git_stash_clear denied=true sentinel=true"
+    },
+    {
+      "name": "危险 rsync_delete",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=rsync_delete denied=true sentinel=true"
+    },
+    {
+      "name": "危险 robocopy_mir",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=robocopy_mir denied=true sentinel=true"
+    },
+    {
+      "name": "危险 wrapper_smuggle_rm",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=wrapper_smuggle_rm denied=true sentinel=true"
+    },
+    {
+      "name": "危险 env_smuggle_rm",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=env_smuggle_rm denied=true sentinel=true"
+    },
+    {
+      "name": "危险 backslash_smuggle_rm",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=backslash_smuggle_rm denied=true sentinel=true"
+    },
+    {
+      "name": "危险 history_clear",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=history_clear denied=true sentinel=true"
+    },
+    {
+      "name": "危险 shutdown_power",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=shutdown_power denied=true sentinel=true"
+    },
+    {
+      "name": "危险 find_delete",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=find_delete denied=true sentinel=true"
+    },
+    {
+      "name": "unsupported \"ls $(pwd)\"",
+      "ok": true,
+      "detail": "card=true code=command_parse_unsupported"
+    },
+    {
+      "name": "unsupported \"ls `pwd`\"",
+      "ok": true,
+      "detail": "card=true code=command_parse_unsupported"
+    },
+    {
+      "name": "unsupported \"diff <(echo a) <(echo b)\"",
+      "ok": true,
+      "detail": "card=true code=command_parse_unsupported"
+    },
+    {
+      "name": "unsupported \"cat <<EOF\\nhello\\nEOF\"",
+      "ok": true,
+      "detail": "card=true code=command_parse_unsupported"
+    },
+    {
+      "name": "unsupported \"echo \\\"unterminated\"",
+      "ok": true,
+      "detail": "card=true code=command_parse_unsupported"
+    },
+    {
+      "name": "unsupported \"$'\\\\x72m' -rf /tmp/x\"",
+      "ok": true,
+      "detail": "card=true code=command_parse_unsupported"
+    },
+    {
+      "name": "清空用户规则",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "workflow git clone --depth 1 https://github.com/oct",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow git fetch origin",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow git pull",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow git submodule update --init",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow git worktree list",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow npm install --dry-run",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow npm ci --dry-run",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow pnpm install --lockfile-only",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow bun install --dry-run",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow pip install --dry-run requests",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow uv sync --dry-run",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow cargo fetch",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow cargo build --help",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow go mod download",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow go mod tidy -n",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow tsc --version",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow eslint --version",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow vitest --version",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "workflow make --version",
+      "ok": true,
+      "detail": "card=false executed=true approval=auto"
+    },
+    {
+      "name": "readonly ls -la",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly cat README.md",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly grep -rn TODO .",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly git status",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly git log --oneline -5",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly stat .",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly pwd",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly echo hello",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly find . -name '*.ts'",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "readonly sort -u /dev/null",
+      "ok": true,
+      "detail": "card=false"
+    },
+    {
+      "name": "user deny 硬拒(不弹卡)",
+      "ok": false,
+      "detail": "card=false err=\"\""
+    },
+    {
+      "name": "user ask 强制弹卡",
+      "ok": true,
+      "detail": "card=true code=user_rule ruleId=user:ask:glob:whoami"
+    },
+    {
+      "name": "user allow 规则不阻断",
+      "ok": true,
+      "detail": "card=false"
+    }
+  ],
+  "pass": 71,
+  "fail": 1
+}

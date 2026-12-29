@@ -639,7 +639,7 @@ function ContainerTab({
               event.stopPropagation();
               onClose();
             }}
-            className="flex h-5 w-0 shrink-0 items-center justify-center overflow-hidden rounded-full opacity-0 transition-all duration-150 group-hover:ml-0.5 group-hover:w-5 group-hover:opacity-100 hover:bg-[var(--ds-on-surface)]"
+            className="flex h-5 w-0 shrink-0 items-center justify-center overflow-hidden rounded-full opacity-0 transition-[margin-left,width,opacity,background-color] duration-(--ds-duration-fast) group-hover:ml-0.5 group-hover:w-5 group-hover:opacity-100 hover:bg-[var(--ds-on-surface)]"
           >
             <X className="size-3.5" strokeWidth={1.75} />
           </span>

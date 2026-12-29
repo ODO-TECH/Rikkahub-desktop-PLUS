@@ -89,7 +89,7 @@ function sandboxDirsOf(server: Record<string, unknown>): string[] {
     : [];
 }
 
-/** builtin = 进程内内置服务器（@rikkahub/fetch）：没有连接参数，只有开关。 */
+/** builtin = 历史遗留的进程内 MCP 类型标记（已不再内置 MCP，仅为兼容旧缓存配置的渲染分支）。 */
 function transportOf(server: Record<string, unknown>): "streamable_http" | "stdio" | "builtin" {
   const type = String(server.type ?? "");
   if (type === "builtin") return "builtin";

@@ -69,9 +69,16 @@ describe("Kelivo 兼容备份导出契约", () => {
     });
     const result = await run(["validate", scopedZip], mkdtempSync(join(tmpdir(), "rkh-kelivo-scope-validate-")));
     // manifest 自述与实际写库必须一致：关对话/模型/快捷/搜索后，库里也不能留残留行。
+    expect(result.preflight).toEqual({ ok: true, issues: [] });
+    expect(result.manifest.payloadKind).toBe("settings-only");
     expect(result.manifest.includeChats).toBe(false);
+    expect(result.manifest.includeFiles).toBe(false);
+    expect(result.manifest.database).toBeUndefined();
+    expect(result.tables).toHaveLength(0);
+    expect(result.hashes).toEqual({ "settings.json": true });
     expect(result.manifest.scope).toMatchObject({
       chats: false,
+      files: false,
       providers: false,
       memories: true,
       worldBooks: true,
@@ -90,36 +97,45 @@ describe("Kelivo 兼容备份导出契约", () => {
     expect(result.preferences.searchEnabled).toBe(false);
   }, 60_000);
 
-  test("生成可通过 Kelivo 恢复校验的 manifest / settings / schema v3 数据库", async () => {
+  test("生成可通过 Kelivo 恢复校验的 manifest / settings / schema v5 数据库", async () => {
     const exported = await run(["export", zipPath], exportDataDir);
     expect(exported.conversationCount).toBe(1);
     expect(exported.messageCount).toBe(2);
+    expect(exported.attachmentCount).toBe(1);
+    expect(exported.skippedAttachmentParts).toBe(0);
 
     const result = await run(["validate", zipPath], mkdtempSync(join(tmpdir(), "rkh-kelivo-validate-")));
     expect(result.manifest.format).toBe("kelivo-backup");
     expect(result.manifest.formatVersion).toBe(3);
     expect(result.manifest.payloadKind).toBe("sqlite");
     expect(result.manifest.includeChats).toBe(true);
-    expect(result.manifest.includeFiles).toBe(false);
+    expect(result.manifest.includeFiles).toBe(true);
     expect(result.manifest.secretsIncluded).toBe(true);
     expect(result.manifest.scopeKeys).toHaveLength(15);
     expect(result.manifest.database).toMatchObject({
       entry: "database/kelivo.db",
-      schemaVersion: 3,
-      minimumReadableSchemaVersion: 3,
+      schemaVersion: 5,
+      minimumReadableSchemaVersion: 2,
       conversationCount: 1,
       messageCount: 2,
     });
-    expect(result.hashes).toEqual({ "database/kelivo.db": true, "settings.json": true });
-    expect(result.userVersion).toBe(3);
-    expect(result.integrity).toBe("ok");
+    expect(result.hashes).toEqual({ "database/kelivo.db": true, "settings.json": true, "upload/note.txt": true });
+    expect(result.preflight).toEqual({ ok: true, issues: [] });
+    expect(result.roles).toEqual(["assistant", "user"]);
+    expect(result.partKinds).not.toContain("notice");
+    expect(result.partKinds.filter((kind: string) => kind === "text").length).toBe(3);
+    expect(result.partKinds.filter((kind: string) => kind === "tool_call")).toHaveLength(2);
+    expect(result.filePayloads).toContainEqual({ uri: "kelivo-file:///upload/note.txt", name: "note.txt", mime: "text/plain" });
+    expect(result.toolCallPayloads.every((payload: Record<string, unknown>) => payload.metadata && typeof payload.metadata === "object")).toBe(true);
+    expect(result.userVersion).toBe(5);
     expect(result.foreignKeyIssues).toBe(0);
-    expect(result.tables).toHaveLength(29);
+    expect(result.tables).toHaveLength(36);
     expect(result.counts).toMatchObject({
-      assistants: 3,
+      // 默认助手合一后:默认 Agent 1 个 + 测试助手 1 个
+      assistants: 2,
       conversations: 1,
       messages: 2,
-      parts: 4,
+      parts: 7,
       memories: 2,
       worldBooks: 1,
       quick: 1,
@@ -140,6 +156,25 @@ describe("Kelivo 兼容备份导出契约", () => {
     });
     expect(result.preferences.instructionsMap).toContain("inject-test");
     expect(result.preferences.worldBooksMap).toContain("book-test");
+  }, 60000);
+
+  test("关闭附件时 includeFiles=false 且不打包附件条目，会话仍为 sqlite 包", async () => {
+    const noFilesZip = join(mkdtempSync(join(tmpdir(), "rkh-kelivo-nofiles-")), "nofiles.zip");
+    const exported = await run(["export", noFilesZip], mkdtempSync(join(tmpdir(), "rkh-kelivo-nofiles-export-")), {
+      KELIVO_EXPORT_SCOPE: "conversations,assistants,memories,models,worldBooks,promptInjections,quickMessages,searchServices",
+    });
+    expect(exported.attachmentCount).toBe(0);
+    expect(exported.skippedAttachmentParts).toBe(1);
+    const result = await run(["validate", noFilesZip], mkdtempSync(join(tmpdir(), "rkh-kelivo-nofiles-validate-")));
+    expect(result.preflight).toEqual({ ok: true, issues: [] });
+    expect(result.manifest.payloadKind).toBe("sqlite");
+    expect(result.manifest.includeChats).toBe(true);
+    expect(result.manifest.includeFiles).toBe(false);
+    expect(result.manifest.scope.files).toBe(false);
+    expect(result.hashes).toEqual({ "database/kelivo.db": true, "settings.json": true });
+    expect(result.filePayloads).toEqual([]);
+    expect(result.partKinds).not.toContain("file");
+    expect(result.counts.parts).toBe(6);
   }, 60000);
 });
 

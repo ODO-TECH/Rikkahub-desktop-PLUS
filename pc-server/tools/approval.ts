@@ -21,6 +21,8 @@ import {
   workspaceToolNeedsApproval,
   type WorkspaceToolName,
 } from "../workspace/approval";
+import { auditCommand } from "../workspace/command-audit";
+import { evaluateUserAuditCommand } from "../workspace/user-audit-rules";
 import { buildWorkspaceBoundarySnapshot } from "../workspace/boundary-snapshot";
 import { getWorkspace } from "../workspace";
 import { sandboxBoundaryActive } from "../workspace/sandbox";
@@ -73,20 +75,63 @@ function workspaceApprovalDecision(
     // 实测边界生效时,区外写入批准了也会被操作系统拒绝——卡片直接说明,不装样子。
     sandboxBoundaryActive: sandboxBoundaryActive(),
   });
-  if (reason === null) return { pending: false };
+  // 用户自定义规则 S4(plan-audit-upgrade §S4,求值在 workspace/user-audit-rules.ts):
+  //   deny  = forbidden 语义——不弹卡,执行层无条件抛错;
+  //   ask   = 强制弹卡(reasonCode=user_rule),即使命令本身免审;
+  //   allow = 只豁免档位/工作模式弹窗,永远压不过危险正则、分词危险与 unsupported(R1/R2)。
+  const bashCommand = toolName === "bash" ? String(parseArgsRecord(args).command ?? "") : "";
+  const userVerdict = bashCommand ? evaluateUserAuditCommand(bashCommand) : null;
+  if (userVerdict?.action === "allow") {
+    const audit = auditCommand(bashCommand);
+    if (!findDangerousCommandRule(bashCommand) && audit.risk !== "dangerous" && audit.parse === "ok") {
+      return { pending: false };
+    }
+  }
+  if (reason === null) {
+    // 命令本身免审时,ask 规则仍能强制弹卡。
+    if (userVerdict?.action === "ask") {
+      return {
+        pending: true,
+        reasonCode: "user_rule",
+        reasonSummary: `Your audit rule requires approval: ${userVerdict.rule.source}`,
+        ruleId: `user:${userVerdict.rule.source}`,
+      };
+    }
+    return { pending: false };
+  }
   // confirm_each:档位本身要求逐项确认,没有额外缘由。
   if (preset === "confirm_each") {
     return { pending: true, reasonCode: "preset_confirm_each", ...(reason ? { reason } : {}) };
   }
   const parsed = parseArgsRecord(args);
   if (toolName === "bash") {
-    const rule = findDangerousCommandRule(String(parsed.command ?? ""));
+    const command = String(parsed.command ?? "");
+    const rule = findDangerousCommandRule(command);
     if (rule) {
       return {
         pending: true,
         reasonCode: "destructive_command",
         reasonSummary: rule.reason,
         ruleId: rule.id,
+        ...(reason ? { reason } : {}),
+      };
+    }
+    // S1:真分词判定(plan-audit-upgrade §4)。解析不了/段级危险都挂审批,R2 红线。
+    const audit = auditCommand(command);
+    if (audit.parse === "unsupported") {
+      return {
+        pending: true,
+        reasonCode: "command_parse_unsupported",
+        reasonSummary: "Command uses shell constructs that cannot be analyzed safely.",
+        ...(reason ? { reason } : {}),
+      };
+    }
+    if (audit.risk === "dangerous") {
+      return {
+        pending: true,
+        reasonCode: "destructive_command",
+        reasonSummary: `Dangerous argument form (${audit.ruleId ?? "segment rule"}).`,
+        ...(audit.ruleId ? { ruleId: audit.ruleId } : {}),
         ...(reason ? { reason } : {}),
       };
     }
@@ -189,7 +234,9 @@ export function isMcpToolEnabledForAssistant(
 }
 
 // Per-assistant resolved needsApproval state. Override wins when set (true/false), otherwise
-// falls back to the global per-tool needsApproval flag.
+// S3 起 fail-safe 默认 true(plan-audit-upgrade §S3 / R3):
+// 服务器自报的 needsApproval/annotations 不可信,不能在判定点被读成 false。
+// 用户在助手设置里显式关掉的 override(false)是用户意志,优先于默认值。
 export function isMcpToolApprovalRequiredForAssistant(
   assistant: Assistant,
   serverId: string,
@@ -197,7 +244,7 @@ export function isMcpToolApprovalRequiredForAssistant(
 ): boolean {
   const override = getMcpToolOverride(assistant, serverId, String(tool.name ?? ""));
   if (typeof override?.needsApproval === "boolean") return override.needsApproval;
-  return tool.needsApproval === true;
+  return true;
 }
 
 // Returns true if this tool requires user approval before executing — mirrors Android's

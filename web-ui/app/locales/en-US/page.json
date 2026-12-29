@@ -410,12 +410,14 @@
     },
     "shell": {
       "title": "No usable bash shell found",
-      "desc": "The built-in terminal is being prepared in the background — re-check in a moment, or point to your own bash in Settings. Until then, the AI falls back to built-in read-only grep / find / ls tools.",
+      "desc": "The AI falls back to built-in read-only grep / find / ls tools. Install Git for Windows, or point to your own bash in Settings.",
+      "desc_preparing": "The built-in terminal is being prepared in the background — this usually takes a few seconds and tools switch over automatically. Until then, the AI uses built-in read-only grep / find / ls.",
+      "desc_ready_but_failed": "The built-in terminal is ready but failed to start. This is usually caused by antivirus blocking the bundled binary or insufficient permissions — try Re-check, or set your own bash path in Settings.",
       "set_path": "Set bash path",
       "install": "Download Git for Windows",
       "recheck": "Re-check",
       "recheck_ok": "Bash detected — conversations now get the full toolset",
-      "recheck_fail": "Still no usable bash — retry in a moment (the built-in terminal is still being prepared), or set a bash path in Settings"
+      "recheck_fail": "Still no usable bash — try Re-check again, or set a bash path in Settings"
     }
   },
   "window_controls": {

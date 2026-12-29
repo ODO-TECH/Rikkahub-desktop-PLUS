@@ -1,8 +1,11 @@
-// 模型图标规则回归(内测反馈:K3 系列头像不对)。规则表按序首中,新增/调整规则时
-// 这里的正反例保证既命中目标又不误伤近邻(词边界语义)。
+// 模型/搜索引擎图标规则回归:规则表按序首中,新增/调整规则时这里的正反例保证既命中
+// 目标又不误伤近邻(词边界语义);同时校验规则引用的在盘文件 100% 存在且为矢量 SVG。
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 
-import { iconForName } from "./icons";
+import { rootDir } from "../foundation/paths";
+import { iconForName, iconRules, isMonochromeBrandIcon, isSquareFullBleedBrandIcon } from "./icon-rules";
 
 describe("iconForName", () => {
   test("Kimi 家族:官方 id 与裸 K 系列短名都命中", () => {
@@ -21,6 +24,9 @@ describe("iconForName", () => {
     expect(iconForName("grok3")).toBe("grok.svg");
     expect(iconForName("deepseek3")).toBe("deepseek-color.svg");
     expect(iconForName("deepseek-v3")).toBe("deepseek-color.svg");
+    expect(iconForName("kling-video2")).toBe("kling-color.svg");
+    expect(iconForName("multilingual-embed")).not.toBe("ling.png");
+    expect(iconForName("example-service")).not.toBe("exa-color.svg");
   });
 
   test("moonshot 命中月之暗面供应商图标", () => {
@@ -29,13 +35,30 @@ describe("iconForName", () => {
   });
 
   test("搜索服务新类型:serper/豆包/ollama/exa 图标命中(label 作图标键)", () => {
-    // serper 不在 lobehub,用官方品牌标 serper.png
-    expect(iconForName("Serper")).toBe("serper.png");
+    expect(iconForName("Serper")).toBe("serper.svg");
     // 豆包 label 是中文,需命中豆包专属图标而非 bytedance/兜底
     expect(iconForName("豆包")).toBe("doubao-color.svg");
     expect(iconForName("doubao")).toBe("doubao-color.svg");
     expect(iconForName("Ollama")).toBe("ollama.svg");
-    expect(iconForName("Exa")).toBe("exa.png");
+    expect(iconForName("Exa")).toBe("exa-color.svg");
+  });
+
+  test("搜索引擎全量高清矢量图标:19 类服务与 Rikka 品牌标全部命中在盘 SVG", () => {
+    const searchLabels = [
+      "Bing", "智谱", "豆包", "Tavily", "Exa", "SearXNG", "LinkUp", "Brave", "秘塔",
+      "Ollama", "Perplexity", "Firecrawl", "Jina", "博查", "Grok", "Tinyfish", "Serper",
+      "DeepSeek", "Custom JS",
+    ];
+    for (const label of [...searchLabels, "Rikka", "auto"]) {
+      const iconFile = iconForName(label);
+      expect(iconFile).not.toBeNull();
+      expect(existsSync(resolve(rootDir, "icons", iconFile!))).toBe(true);
+    }
+    expect(iconForName("Bing")).toBe("bing-color.svg");
+    expect(iconForName("Tavily")).toBe("tavily-color.svg");
+    expect(iconForName("LinkUp")).toBe("linkup.svg");
+    expect(iconForName("博查")).toBe("bocha-color.svg");
+    expect(iconForName("Custom JS")).toBe("custom-js.svg");
   });
 
   test("预置供应商新类型:MiniMax/MIMO 图标命中(label 作图标键)", () => {
@@ -82,5 +105,44 @@ describe("iconForName", () => {
     expect(iconForName("英伟达")).toBe("nvidia-color.svg");
     // 不误伤:swan 的 wan 前无词边界
     expect(iconForName("swan-2")).not.toBe("qwen-color.svg");
+  });
+
+  test("补全的新厂商矢量标:百度系/微软/AWS/多模态/国产大模型", () => {
+    expect(iconForName("ernie-4.5")).toBe("wenxin-color.svg");
+    expect(iconForName("千帆")).toBe("baiducloud-color.svg");
+    expect(iconForName("百度")).toBe("baidu-color.svg");
+    expect(iconForName("microsoft/phi-4")).toBe("microsoft-color.svg");
+    expect(iconForName("mai-image")).toBe("mai.svg");
+    expect(iconForName("azure-deepseek-v3")).toBe("deepseek-color.svg"); // 品牌规则先于平台规则(与上游一致)
+    expect(iconForName("azure-vision")).toBe("azure-color.svg");
+    expect(iconForName("nova-pro")).toBe("nova-color.svg");
+    expect(iconForName("aws-bedrock")).toBe("bedrock-color.svg");
+    expect(iconForName("vertexai")).toBe("vertexai-color.svg");
+    expect(iconForName("sora-2")).toBe("sora-color.svg");
+    expect(iconForName("flux-1.1")).toBe("flux.svg");
+    expect(iconForName("kling-v2")).toBe("kling-color.svg");
+    expect(iconForName("stability-ai")).toBe("stability-color.svg");
+    expect(iconForName("huggingface")).toBe("huggingface-color.svg");
+    expect(iconForName("together-ai")).toBe("together-color.svg");
+    expect(iconForName("fireworks-ai")).toBe("fireworks-color.svg");
+    expect(iconForName("yi-lightning")).toBe("yi-color.svg");
+    expect(iconForName("baichuan-2")).toBe("baichuan-color.svg");
+    expect(iconForName("spark-4")).toBe("spark-color.svg");
+    expect(iconForName("pangu")).toBe("huawei-color.svg");
+    expect(iconForName("solar-pro")).toBe("upstage-color.svg");
+    expect(iconForName("thinking-machines")).toBe("thinkingmachines.svg");
+    // 误伤面:普通单词不误命中
+    expect(iconForName("moonlight")).not.toBe("moonshot.svg");
+    expect(iconForName("my-local-model")).not.toBe("yi-color.svg");
+  });
+
+  test("iconRules 引用的每一个在盘文件 100% 存在(防拼写漂移)", () => {
+    for (const [, file] of iconRules) {
+      expect(existsSync(resolve(rootDir, "icons", file))).toBe(true);
+    }
+    expect(isMonochromeBrandIcon("openai.svg")).toBe(true);
+    expect(isMonochromeBrandIcon("kimi-color.svg")).toBe(false);
+    expect(isSquareFullBleedBrandIcon("custom-js.svg")).toBe(true);
+    expect(isSquareFullBleedBrandIcon("openai.svg")).toBe(false);
   });
 });

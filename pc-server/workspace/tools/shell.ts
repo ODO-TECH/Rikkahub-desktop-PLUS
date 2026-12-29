@@ -125,8 +125,36 @@ function windowsBashCandidates(): string[] {
 /** 已验证配置的模块级缓存(仅默认路径;customShellPath 用户显式指定,不进缓存)。 */
 let verifiedConfigCache: ShellConfig | null = null;
 
+// ── 缓存失效广播(S1,plan-sandbox-bash-fix §4) ────────────────────────────────
+// 本模块的 verifiedConfigCache 只是第一级;上层(runtime.shellAvailability 的 shellProbe)
+// 还有第二级。历史上内嵌 bash 落地成功只清了第一级,第二级永远停在 available:false,
+// 导致沙盒档(系统 Git Bash 在低完整性下不可用,必经内嵌落地路径)bash 工具永不挂载。
+// 依赖方向必须保持 runtime → shell 单向(反向 require 会成环),所以这里只提供注册口:
+// 上层启动时注册回调,本模块任何"配置可能已变"的时机统一广播。
+type ShellConfigInvalidatedListener = () => void;
+const invalidationListeners = new Set<ShellConfigInvalidatedListener>();
+
+/** 上层注册缓存失效回调(runtime 用它清 shellProbe)。返回反注册函数,便于测试隔离。 */
+export function onShellConfigInvalidated(listener: ShellConfigInvalidatedListener): () => void {
+  invalidationListeners.add(listener);
+  return () => invalidationListeners.delete(listener);
+}
+
+function broadcastInvalidated(): void {
+  for (const listener of invalidationListeners) {
+    try {
+      listener();
+    } catch (err) {
+      // 单个监听器抛错不得影响其余监听器与落地流程
+      reportError("workspace", "warn", "shell 缓存失效回调失败", err, "shell_invalidate_listener_failed");
+    }
+  }
+}
+
 export function resetShellConfigCache(): void {
   verifiedConfigCache = null;
+  // S1:清本级缓存必须同步广播,否则上层的可用性探针会一直读到旧的 negative 结果。
+  broadcastInvalidated();
 }
 
 /**

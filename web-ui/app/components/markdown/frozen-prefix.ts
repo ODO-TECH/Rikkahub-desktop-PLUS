@@ -20,6 +20,7 @@
 //   非新增回归。生成结束(isAnimating=false)回归单实例整文渲染,最终呈现与旧实现
 //   逐字节一致。
 import { parseMarkdownIntoBlocks } from "streamdown";
+import { findIncompleteFormula } from "./latex-guard";
 
 export interface FrozenPrefix {
   /** 已冻结的原文前缀(content 的字面前缀,块边界对齐)。 */
@@ -86,7 +87,13 @@ export function advanceFrozenPrefix(
   if (blocks.length <= STREAM_PROMOTE_HOLDBACK_BLOCKS) {
     return { ...base, attemptedTailLength: tail.length };
   }
-  const promoted = blocks.slice(0, blocks.length - STREAM_PROMOTE_HOLDBACK_BLOCKS).join("");
+  // 跨空行的 $$...$$ / \[...\] 会被 marked 切成多块；若候选晋升段末尾仍落在未闭合公式内，
+  // 或把整段未闭合公式包进其中一部分，会永久冻结半条公式——含未闭合公式则本轮不晋升。
+  const candidate = blocks.slice(0, blocks.length - STREAM_PROMOTE_HOLDBACK_BLOCKS).join("");
+  if (findIncompleteFormula(candidate) !== null || findIncompleteFormula(tail) !== null) {
+    return { ...base, attemptedTailLength: tail.length };
+  }
+  const promoted = candidate;
   // 防御:块切分保拼接(token.raw 串接)是 marked 的既有行为;若上游漂移导致拼不回
   // 原文,放弃本次晋升——"前缀是 content 字面前缀"的不变式优先于性能。
   if (!tail.startsWith(promoted)) {

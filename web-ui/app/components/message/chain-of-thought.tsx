@@ -241,7 +241,7 @@ function ChainOfThoughtStepContent({
 
         {hasContent && (
           <div
-            className="grid w-full transition-all duration-200 ease-out"
+            className="grid w-full transition-[grid-template-rows] duration-(--ds-duration-base) ease-(--ds-ease-soft)"
             style={{ gridTemplateRows: contentVisible ? "1fr" : "0fr" }}
           >
             <div className="overflow-hidden">

@@ -13,6 +13,8 @@ import { validateAgentLoopPatch } from "../../foundation/types/settings/agent-lo
 import { defaultContextBudgetConfig, normalizeContextBudgetConfig } from "../../foundation/types/settings/context-budget-config";
 import { defaultContextToolsConfig, normalizeContextToolsConfig } from "../../foundation/types/settings/context-tools-config";
 import { defaultPtcConfig, normalizePtcConfig } from "../../foundation/types/settings/ptc-config";
+import { defaultWorkspaceAuditConfig, normalizeWorkspaceAuditConfig } from "../../foundation/types/settings/workspace-audit-config";
+import { parseAuditRules } from "../../workspace/audit-rules";
 import { defaultResultClipConfig, normalizeResultClipConfig, validateResultClipConfig } from "../../foundation/types/settings/result-clip-config";
 import { defaultDebugServerConfig, normalizeDebugServerConfig } from "../../foundation/types/settings/debug-server-config";
 import { applyDebugServerConfig } from "../../debug/server";
@@ -23,6 +25,7 @@ import { searchSelectionAfterDelete } from "../../foundation/search-selection";
 import { handleSetWebPassword, handleWebAuthStatus, stripAuthSecrets } from "../auth";
 import { refreshShellAvailability } from "../../workspace/runtime";
 import { normalizeSandboxWritableDirs } from "../../workspace/writable-dirs";
+import { deleteCachedIconIfUnreferenced, sanitizeProviderIcon } from "../../assets/provider-icons";
 import { shellStatusPayload } from "./workspaces";
 import {
   applyEffectiveProxy,
@@ -42,7 +45,6 @@ import { toolDiscoveryDiagnostics } from "../../tools/discovery-store";
 import { normalizeMcpHeaders } from "../../tools/mcp-headers";
 import { parseMcpImportJson } from "../../tools/mcp-import";
 import { closeStdioClient, isStdioMcpServer, stdioConfigFingerprint } from "../../tools/mcp-stdio";
-import { BUILTIN_MCP_TRANSPORT, builtinServerName, isBuiltinMcpServer, isBuiltinMcpServerId } from "../../tools/mcp-builtin";
 import { clearMcpOAuth, completeMcpOAuth, ensureFreshMcpToken, startMcpOAuth } from "../../tools/mcp-oauth";
 import { retryMcpServerNow } from "../../tools/mcp-health";
 import { listSkills } from "../../tools/skills";
@@ -532,13 +534,7 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
         if (liveCommon && "oauth" in liveCommon) return liveCommon.oauth ?? null;
         return isRecord(common.oauth) ? (common.oauth as JsonValue) : null;
       };
-      const transport = isBuiltinMcpServerId(serverId)
-        ? BUILTIN_MCP_TRANSPORT
-        : String(body.type ?? "") === "stdio" ? "stdio" : "streamable_http";
-      // 内置服务器的传输形态只由 id 决定：注册表里的 id 永远是进程内传输，外部 POST
-      // 既不能把它改成 HTTP，也不能用随机 id 伪装成内置（builtinMcpRequest 按 id 查表，
-      // 查不到就报错）。
-      const isBuiltin = transport === BUILTIN_MCP_TRANSPORT;
+      const transport = String(body.type ?? "") === "stdio" ? "stdio" : "streamable_http";
       const isStdio = transport === "stdio";
       // 沙盒可写目录(stdio 专属):受限档下低完整性进程只能写数据目录与工作区,
       // 服务器自己的数据目录(向量库等)必须由用户显式声明。字段缺省时沿用旧值,
@@ -561,11 +557,11 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
       // 但切回 HTTP 后不会再有请求来触发那次比对。
       if (!isStdio) closeStdioClient(serverId);
       let server: Record<string, JsonValue> = {
-        // HTTP+SSE 传输已移除；本地进程用 stdio，内置用 builtin，其余一律 Streamable HTTP。
+        // HTTP+SSE 传输已移除；本地进程用 stdio，其余一律 Streamable HTTP。
         type: transport,
         id: serverId,
         requiresWorkspace: body.requiresWorkspace === true || common.requiresWorkspace === true,
-        url: isStdio || isBuiltin ? "" : String(body.url ?? "").trim(),
+        url: isStdio ? "" : String(body.url ?? "").trim(),
         ...(isStdio
           ? {
               command: String(body.command ?? "").trim(),
@@ -578,15 +574,14 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
           : {}),
         commonOptions: {
           enable: willEnable,
-          // 内置服务器的名字是注册表里的常量，改名会被下一次装载冲掉，索性不许改。
-          name: isBuiltin ? builtinServerName(serverId) : String(common.name ?? body.name ?? "MCP Server"),
+          name: String(common.name ?? body.name ?? "MCP Server"),
           // 落盘统一成安卓 Pair 形状({first,second}),历史元组/键值写法在此收敛。
-          headers: isStdio || isBuiltin ? [] : (normalizeMcpHeaders(common.headers) as unknown as JsonValue[]),
+          headers: isStdio ? [] : (normalizeMcpHeaders(common.headers) as unknown as JsonValue[]),
           tools: Array.isArray(common.tools) ? common.tools : [],
           lastSyncAt: typeof common.lastSyncAt === "number" ? common.lastSyncAt : null,
           lastSyncError: String(common.lastSyncError ?? ""),
           connected: common.connected === true,
-          oauth: isStdio || isBuiltin ? null : liveOauth(),
+          oauth: isStdio ? null : liveOauth(),
         },
       };
       // R3-3:ssePostEndpoint 是旧 SSE 传输的运行时会话缓存，已随 SSE 支持一并移除。
@@ -597,11 +592,11 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
       if (isStdio && prevServer && (!willEnable || stdioConfigFingerprint(prevServer) !== stdioConfigFingerprint(server))) {
         closeStdioClient(serverId);
       }
-      const canSync = isBuiltin ? true : isStdio ? Boolean(String(server.command ?? "").trim()) : Boolean(String(server.url ?? "").trim());
+      const canSync = isStdio ? Boolean(String(server.command ?? "").trim()) : Boolean(String(server.url ?? "").trim());
       if (isRecord(server.commonOptions) && server.commonOptions.enable !== false && canSync) {
         // 专题9 MCP OAuth:同步前补新临期令牌(对齐安卓 ensureFreshToken),刷新后重取现值。
-        // 本地 stdio 与内置服务器都没有 OAuth。
-        if (prevServer && !isStdio && !isBuiltin) {
+        // 本地 stdio 服务器没有 OAuth。
+        if (prevServer && !isStdio) {
           await ensureFreshMcpToken(prevServer);
           server.commonOptions = { ...server.commonOptions, oauth: liveOauth() };
         }
@@ -648,9 +643,9 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
         // Transition 3 needs no action — the tools array is already preserved verbatim.
       }
       // 落盘前再取一次最新 oauth:同步的长 await 期间可能发生过回调授权/令牌刷新。
-      // 本地 stdio 与内置服务器没有 OAuth,恒为 null(否则切回 HTTP 会带上一份无主令牌)。
+      // 本地 stdio 服务器没有 OAuth,恒为 null(否则切回 HTTP 会带上一份无主令牌)。
       if (isRecord(server.commonOptions)) {
-        server.commonOptions = { ...server.commonOptions, oauth: isStdio || isBuiltin ? null : liveOauth() };
+        server.commonOptions = { ...server.commonOptions, oauth: isStdio ? null : liveOauth() };
       }
       const result = upsertById(state.settings.mcpServers as JsonValue[], server);
       updateSettings({ ...state.settings, mcpServers: result.items });
@@ -660,9 +655,6 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
   const mcpDelete = path.match(/^settings\/mcp-server\/([^/]+)$/);
   if (mcpDelete && request.method === "DELETE") {
     const idValue = decodeURIComponent(mcpDelete[1]);
-    // 内置服务器删不掉：normalizeState 每次装载都会把它播回，允许删除只会让界面
-    // 出现"删了又回来"的假象。要停用请用总开关。
-    if (isBuiltinMcpServerId(idValue)) return error("内置 MCP 服务器不能删除，可以在设置里关闭", 400);
     // 删配置即杀进程:本地 stdio 子进程不该在配置消失后继续常驻。
     closeStdioClient(idValue);
     return withMcpServerWriteLock(idValue, async () => {
@@ -713,10 +705,10 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
   // ::1(issue #62),localhost 回调一样落回本进程。非回环部署(网页形态)不归一,origin 原样。
   if (path === "settings/mcp-server/oauth/start" && request.method === "POST") {
     const body = await readJson<{ serverId: string }>(request);
-    // 本地 stdio 与内置服务器都没有 HTTP 端点，不存在 OAuth 授权流程。
+    // 本地 stdio 服务器没有 HTTP 端点，不存在 OAuth 授权流程。
     const oauthTarget = (state.settings.mcpServers as Array<Record<string, JsonValue>>)
       .find((item) => String(item.id) === String(body.serverId ?? ""));
-    if (oauthTarget && (isStdioMcpServer(oauthTarget) || isBuiltinMcpServer(oauthTarget))) {
+    if (oauthTarget && isStdioMcpServer(oauthTarget)) {
       return error("该 MCP 服务器没有 HTTP 端点，不支持 OAuth 授权", 400);
     }
     const origin = new URL(url.origin);
@@ -933,12 +925,18 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
         service.testPassedAt = existing.testPassedAt;
       }
     }
-    updateSettings({
-      ...state.settings,
-      // 新建只追加,不改对话正在用的搜索服务:当前服务只在主界面搜索选择器里切换。
-      searchServices: existing ? services.map((item) => (String(item.id) === String(service.id) ? service : item)) : [...services, service],
-      // R1-12:手动保存/重加某 type → 撤销其删除墓碑(之后再删会重新记录)。
-      dismissedSearchServiceTypes: state.settings.dismissedSearchServiceTypes
+   updateSettings({
+     ...state.settings,
+      // 新建(添加/复制搜索服务)置顶:新条目要在列表第一眼可见,不沉到长列表末尾。
+      // 置顶把原下标整体后移一位 → searchServiceSelected 顺延,「对话正在用的服务」不变。
+      searchServices: existing
+        ? services.map((item) => (String(item.id) === String(service.id) ? service : item))
+        : [service, ...services],
+      searchServiceSelected: existing
+        ? state.settings.searchServiceSelected
+        : services.length === 0 ? 0 : Math.min(Math.max(0, Number(state.settings.searchServiceSelected ?? 0)), services.length - 1) + 1,
+     // R1-12:手动保存/重加某 type → 撤销其删除墓碑(之后再删会重新记录)。
+     dismissedSearchServiceTypes: state.settings.dismissedSearchServiceTypes
         .filter((t) => t !== String(service.type ?? "").toLowerCase()),
     });
     return json({ status: "ok", service });
@@ -1111,6 +1109,25 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
     });
     return json({ status: "ok", ptc: state.settings.ptc });
   }
+  // S4(plan-audit-upgrade §S4):用户审核规则文本 + fast-allow 开关。
+  // 写入侧校验:规则逐行解析,有错误则整批拒绝保存(L3Hub 原则:错误规则不生效)。
+  if (path === "settings/workspace-audit" && request.method === "POST") {
+    const body = await readJson<Record<string, unknown>>(request);
+    const current = state.settings.workspaceAudit ?? defaultWorkspaceAuditConfig();
+    const rulesText = typeof body.rulesText === "string" ? body.rulesText : current.rulesText;
+    const parsed = parseAuditRules(rulesText);
+    if (parsed.errors.length > 0) {
+      return json({ status: "error", errors: parsed.errors }, { status: 400 });
+    }
+    updateSettings({
+      ...state.settings,
+      workspaceAudit: normalizeWorkspaceAuditConfig({
+        rulesText,
+        fastAllow: typeof body.fastAllow === "boolean" ? body.fastAllow : current.fastAllow,
+      }),
+    });
+    return json({ status: "ok", workspaceAudit: state.settings.workspaceAudit, rules: parsed.rules.length });
+  }
   if (path === "settings/result-clip" && request.method === "POST") {
     const body = await readJson<Record<string, unknown>>(request);
     const current = state.settings.resultClip ?? defaultResultClipConfig();
@@ -1153,9 +1170,9 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
     const nextExport = typeof body.exportKelivoBackup === "boolean"
       ? body.exportKelivoBackup
       : state.settings.exportKelivoBackup === true;
-    // Kelivo 兼容包只按细项生成：开启即锁死「全部数据」，只允许逐项导出；关闭后不自动
-    // 恢复完整备份，由用户重新勾选。
-    const nextAllData = nextExport ? false : state.settings.backupAllData !== false;
+    // Kelivo 兼容包与桌面备份统一走 backupScope / 完整备份范围（见 kelivo/encode.ts），
+    // 与「全部数据」不再互斥：开启 Kelivo 不改动 backupAllData。
+    const nextAllData = state.settings.backupAllData !== false;
     // 同步选项已统一：Kelivo 的 8 类同时就是 backupScope 的实体键，老端点写入时两边一起改，
     // 否则 UI 显示的勾选与云恢复实际执行的范围会分叉。完整备份模式下派生视图固定全开。
     const nextScope = { ...state.settings.backupScope, ...nextOptions };
@@ -1164,18 +1181,16 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
       exportKelivoBackup: nextExport,
       backupAllData: nextAllData,
       backupScope: nextScope,
-      kelivoSyncOptions: nextAllData
-        ? {
-            conversations: true,
-            assistants: true,
-            memories: true,
-            models: true,
-            worldBooks: true,
-            promptInjections: true,
-            quickMessages: true,
-            searchServices: true,
-          }
-        : nextOptions,
+      kelivoSyncOptions: {
+        conversations: nextAllData || nextScope.conversations,
+        assistants: nextAllData || nextScope.assistants,
+        memories: nextAllData || nextScope.memories,
+        models: nextAllData || nextScope.models,
+        worldBooks: nextAllData || nextScope.worldBooks,
+        promptInjections: nextAllData || nextScope.promptInjections,
+        quickMessages: nextAllData || nextScope.quickMessages,
+        searchServices: nextAllData || nextScope.searchServices,
+      },
     });
     return json({
       status: "ok",
@@ -1188,21 +1203,15 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
     // 桌面端备份内容选择:逐键布尔,未识别的键忽略(前端多传不该炸设置端点)。
     // allData 是独立的「全部数据」备份模式:开启时导出忽略逐项开关,逐项值只作为关闭后的记忆。
     const body = await readJson<{ scope?: unknown; allData?: unknown }>(request);
-    // Kelivo 兼容备份与「全部数据」互斥且锁定：它是按细项生成的，完整备份无法对齐。
-    if (body.allData === true && state.settings.exportKelivoBackup === true) {
-      return error("Kelivo 兼容备份已开启：只能按细项导出，请先关闭 Kelivo 兼容备份", 400);
-    }
     const nextScope = { ...state.settings.backupScope };
     if (isRecord(body.scope)) {
       for (const key of Object.keys(nextScope) as Array<keyof typeof nextScope>) {
         if (typeof body.scope[key] === "boolean") nextScope[key] = body.scope[key] as boolean;
       }
     }
-    const nextAllData = state.settings.exportKelivoBackup === true
-      ? false
-      : typeof body.allData === "boolean"
-        ? body.allData
-        : state.settings.backupAllData !== false;
+    const nextAllData = typeof body.allData === "boolean"
+      ? body.allData
+      : state.settings.backupAllData !== false;
     // 统一同步选项：8 个实体键同步派生到 kelivoSyncOptions（Kelivo 导入 / 云端恢复读取）。
     // 全部数据模式下派生为全开，避免云恢复还按旧的逐项开关少恢复。
     updateSettings({
@@ -1253,7 +1262,10 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
   if (path === "settings/provider" && request.method === "POST") {
     // oauthStatus 是 stripAuthSecrets 下发给前端的派生视图,前端 draft 整对象回传时会带上它;
     // 落进 state 就成了不随 oauth 同步的僵尸字段(登出后仍 signedIn:true)。入口即剥。
-    const { oauthStatus: _view, ...body } = await readJson<Provider & { oauthStatus?: unknown }>(request);
+    const { oauthStatus: _view, icon: rawIcon, ...restBody } = await readJson<Provider & { oauthStatus?: unknown }>(request);
+    const sanitizedIcon = sanitizeProviderIcon(rawIcon);
+    const body: Provider = { ...restBody, ...(sanitizedIcon ? { icon: sanitizedIcon } : {}) };
+    const previousProvider = state.settings.providers.find((item) => item.id === body.id);
     updateSettings({
       ...state.settings,
       providers: state.settings.providers.some((item) => item.id === body.id)
@@ -1279,11 +1291,15 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
             testPassedAt: item.testPassed === true ? item.testPassedAt : body.testPassedAt,
           };
         })
-        : [...state.settings.providers, { ...body, id: body.id || id(), builtIn: false }],
-      // 保存/重加预置 id → 撤销其删除墓碑(同搜索服务 detail 的 R1-12 语义;新增的自定义
+        // 新建(添加/复制/重加预置)置顶:新供应商要在列表第一眼可见,不沉到长列表末尾。
+        : [{ ...body, id: body.id || id(), builtIn: false }, ...state.settings.providers],
+     // 保存/重加预置 id → 撤销其删除墓碑(同搜索服务 detail 的 R1-12 语义;新增的自定义
       // id 从未进过墓碑,filter 为天然 no-op)。
       dismissedProviderIds: state.settings.dismissedProviderIds.filter((item) => item !== body.id),
     });
+    if (previousProvider?.icon?.kind === "cached") {
+      deleteCachedIconIfUnreferenced(previousProvider.icon.id, state.settings.providers);
+    }
     return json({ status: "ok" });
   }
   const providerDelete = path.match(/^settings\/provider\/([^/]+)$/);
@@ -1293,6 +1309,7 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
     // 删的是预置供应商 → 记墓碑,防 state-load 的缺省补齐在下次启动复活它(同 R1-12
     // 搜索服务)。自定义供应商 id 不在默认清单,不产生墓碑。
     const isPresetProvider = defaultSettings().providers.some((item) => item.id === idValue);
+    const removedProvider = state.settings.providers.find((item) => item.id === idValue);
     updateSettings({
       ...state.settings,
       providers: state.settings.providers.filter((item) => item.id !== idValue),
@@ -1300,6 +1317,9 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
         ? uniqueStrings([...state.settings.dismissedProviderIds, idValue])
         : state.settings.dismissedProviderIds,
     });
+    if (removedProvider?.icon?.kind === "cached") {
+      deleteCachedIconIfUnreferenced(removedProvider.icon.id, state.settings.providers);
+    }
     return json({ status: "deleted" });
   }
   if (path === "settings/provider/reorder" && request.method === "POST") {

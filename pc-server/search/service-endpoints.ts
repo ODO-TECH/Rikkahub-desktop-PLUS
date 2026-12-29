@@ -37,7 +37,6 @@ export interface SearchServiceEndpointSpec {
 /** 全部可换址服务的端点拓扑。顺序对齐 runSearchWeb 的分支序。 */
 export const SEARCH_SERVICE_ENDPOINTS: Readonly<Record<string, SearchServiceEndpointSpec>> = {
   tavily: { base: "https://api.tavily.com", search: "/search" },
-  rikkahub: { base: "https://api.rikka-ai.com", search: "/v1/search" },
   exa: { base: "https://api.exa.ai", search: "/search", fetch: "/contents" },
   serper: { base: "https://google.serper.dev", search: "/search" },
   doubao: { base: "https://open.feedcoopapi.com", search: "", searchMode: { custom: "/search_api/web_search", global: "/search_api/global_search" } },

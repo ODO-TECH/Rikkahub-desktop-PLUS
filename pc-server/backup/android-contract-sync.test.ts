@@ -88,9 +88,16 @@ describe("PC 判别符 → 安卓兼容性分类(强制二选一)", () => {
 });
 
 // ── 安卓仓库在场时:vendored 全集直接与 Kotlin 源码比对 ─────────────────────
-// C1:参考仓实际位于 <项目根>/Reference-project/Rikkahub-Android(此前误写 <根>/Rikkahub-Android,
-// 导致 androidRepoPresent 恒 false、本层常年沉睡,vendored 漏了 server_tool 都无人发现)。
-const androidRoot = join(repoRoot, "Reference-project", "Rikkahub-Android");
+// C1: 参考仓位置随项目布局而变（<根>/Reference-project/Rikkahub-Android、<根>/reference/rikkahub-android
+// 或 <根>/rikkahub-android）。逐一探测，全部缺席才视为仓库不在场；也可用 RIKKAHUB_ANDROID_ROOT 显式指定。
+const androidRootCandidates = [
+  process.env.RIKKAHUB_ANDROID_ROOT,
+  join(repoRoot, "Reference-project", "Rikkahub-Android"),
+  join(repoRoot, "..", "reference", "rikkahub-android"),
+  join(repoRoot, "..", "..", "reference", "rikkahub-android"),
+  join(repoRoot, "..", "rikkahub-android"),
+].filter((value): value is string => Boolean(value));
+const androidRoot = androidRootCandidates.find((candidate) => existsSync(candidate)) ?? androidRootCandidates[0];
 const androidKt = {
   search: join(androidRoot, "search", "src", "main", "java", "me", "rerere", "search", "SearchService.kt"),
   messagePart: join(androidRoot, "ai", "src", "main", "java", "me", "rerere", "ai", "ui", "UIMessagePart.kt"),

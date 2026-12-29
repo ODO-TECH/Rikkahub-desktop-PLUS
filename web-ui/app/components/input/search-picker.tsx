@@ -33,7 +33,6 @@ const SEARCH_TOOL_NAME = "search";
 // 顺序同 settings 的 SEARCH_SERVICE_TYPE_LABELS / APP SearchServiceOptions.TYPES。
 const SEARCH_SERVICE_LABELS: Record<string, string> = {
   bing_local: "Bing",
-  rikkahub: "RikkaHub",
   zhipu: "智谱",
   doubao: "豆包",
   tavily: "Tavily",
@@ -117,10 +116,10 @@ function getServiceType(service: SearchServiceOption): string | null {
   return value.length > 0 ? value : null;
 }
 
-// A service shows up in the chat picker only when it's a preset (Bing/RikkaHub) or the user
+// A service shows up in the chat picker only when it's a preset (Bing) or the user
 // has run "测试" successfully on it. Mirrors Android, where unverified API keys never reach
 // the chat. The `testPassed` flag is set/cleared by the backend in settings.tsx.
-const ALWAYS_AVAILABLE_TYPES = new Set(["bing_local", "rikkahub"]);
+const ALWAYS_AVAILABLE_TYPES = new Set(["bing_local"]);
 function isServiceUsable(service: SearchServiceOption): boolean {
   const type = getServiceType(service);
   if (type && ALWAYS_AVAILABLE_TYPES.has(type)) return true;
@@ -149,7 +148,7 @@ export function SearchPickerButtonImpl({ disabled = false, className }: SearchPi
   const searchEnabled = settings?.enableWebSearch ?? false;
   const rawSelectedService = settings?.searchServices?.[settings.searchServiceSelected] ?? null;
   // Only use the selected service for the trigger button's logo when it's actually usable —
-  // i.e. it's a preset (Bing/RikkaHub) or it has passed connection test. Otherwise rendering
+  // i.e. it's a preset (Bing) or it has passed connection test. Otherwise rendering
   // the unverified provider's logo on the button is misleading: that service won't be used
   // during chat (isServiceUsable filters it out of the chat picker too). Fallback to the
   // generic Earth icon. Mirrors the chat picker's own usable-only filter.

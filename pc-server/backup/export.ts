@@ -28,8 +28,8 @@ import { adaptSubagentToolPartForAndroid } from "./subagent-android-export";
 import { adaptWorkspaceToolPartForAndroid } from "./workspace-android-export";
 import androidSchemaV24 from "./android-schema-v24.json";
 import { exportSkills } from "../tools";
+import { collectReferencedCachedIconIds, resolveCachedIconPath } from "../assets/provider-icons";
 import { normalizeMcpHeaders } from "../tools/mcp-headers";
-import { BUILTIN_MCP_TRANSPORT } from "../tools/mcp-builtin";
 
 export function copyDirRecursive(src: string, dest: string): number {
   let count = 0;
@@ -54,7 +54,7 @@ export function copyDirRecursive(src: string, dest: string): number {
 // 另:LLM 体系里不存在"文档"模态,且 PC/移动端当前都没有音视频对话能力,这些配置对
 // 用户只是无效元数据。
 // 纯函数:深拷贝,绝不改动内存中的运行时 state.settings,只清洗"写入备份文件"的内容。
-const BACKUP_INCOMPATIBLE_MODALITIES = new Set(["AUDIO", "VIDEO", "DOCUMENT"]);
+const BACKUP_INCOMPATIBLE_MODALITIES = new Set(["AUDIO", "VIDEO", "DOCUMENT", "PDF"]);
 
 function sanitizeModelModalitiesForExport(settings: Settings): Settings {
   return {
@@ -75,6 +75,14 @@ function sanitizeModelModalitiesForExport(settings: Settings): Settings {
         };
       }),
     })),
+  };
+}
+
+/** 安卓端不认识也不消费 PC 的 provider.icon；settings.json 导出时剥离，pc-backup.json 保留。 */
+function stripProviderIconsForAndroid(settings: Settings): Settings {
+  return {
+    ...settings,
+    providers: (settings.providers ?? []).map(({ icon: _icon, ...provider }) => provider),
   };
 }
 
@@ -180,9 +188,9 @@ export const PC_ONLY_DISPLAY_SETTING_FIELDS: ReadonlySet<string> = new Set([
   "pcPasteLongTextAsFile", "pcPasteLongTextThreshold",
 ]);
 
-/** PC 独有的 MCP 传输:stdio 要子进程、builtin 跑在 pc-server 进程里,安卓两者都不存在。
+/** PC 独有的 MCP 传输:stdio 要子进程（builtin 为旧版内置 MCP 遗留类型，仅做导出剥离兼容）,安卓两者都不存在。
  *  导出到安卓时整条剔除(见 rewriteAvatarsInSettings),同时清掉助手侧的引用。 */
-const PC_ONLY_MCP_TRANSPORTS: ReadonlySet<string> = new Set(["stdio", BUILTIN_MCP_TRANSPORT]);
+const PC_ONLY_MCP_TRANSPORTS: ReadonlySet<string> = new Set(["stdio", "builtin"]);
 
 /** 方向感知的 settings 转换。
  *  - "to-android"(默认,PC→APP 导出):映射 avatar + strip PC-only 字段 + role/reasoningLevel
@@ -304,6 +312,9 @@ export function rewriteAvatarsInSettings(settings: any, mapping: Record<string, 
     // PTC 程序化工具面是 PC 工作区引擎的沙箱能力(安卓无工作区、无 run_code),
     // 跨端剥离;pc-backup(PC→PC)保留。
     delete copy.ptc;
+    // S4:用户审核规则(PC 工作区审批专属),安卓无对应字段,跨端剥离;
+    // pc-backup(PC→PC)保留。
+    delete copy.workspaceAudit;
     // 自主循环是 PC 运行底座上的实验(安卓无运行记录表/判定表),跨端剥离;
     // pc-backup(PC→PC)保留。
     delete copy.agentLoop;
@@ -631,6 +642,12 @@ function buildAndroidDbOnCachedBase(cachedDbPath: string, dbPath: string, backup
     if (db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='MemoryEntity'").get()) {
       db.exec("DELETE FROM MemoryEntity");
     }
+    // v35+:记忆已迁到 memory_file 表;cached 基底里可能留有安卓侧新增/改写的记忆。
+    // 不清掉的话会与本次 insertMemoriesIntoDb 重复,scope.memories=false 时更会把旧记忆
+    // 带回安卓(回滚)。表不存在(旧库)时跳过。
+    if (db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='memory_file'").get()) {
+      db.exec("DELETE FROM memory_file");
+    }
     insertConversationsIntoDb(db, backupNameById, counter);
     if (includeMemories) insertMemoriesIntoDb(db);
     // ④ 回填安卓自有列(UPDATE 未命中 = 会话已在 PC 删除,自然跳过)。
@@ -887,6 +904,25 @@ function dirSizeBytes(dir: string): number {
   return total;
 }
 
+/** 复制不透明媒体目录(media_creation/)。安卓 MediaCreationRepository 的生成物,PC 不解析,只做
+ *  保真搬运;跳过写入中的 .partial 文件(对齐 Android BackupManager)。 */
+function copyOpaqueDirectory(srcDir: string, destDir: string, skipPartial = false): number {
+  let copied = 0;
+  mkdirSync(destDir, { recursive: true });
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+    if (skipPartial && entry.name.endsWith(".partial")) continue;
+    const src = join(srcDir, entry.name);
+    const dest = join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copied += copyOpaqueDirectory(src, dest, skipPartial);
+    } else if (entry.isFile()) {
+      copyFileSync(src, dest);
+      copied += 1;
+    }
+  }
+  return copied;
+}
+
 // ── 5-3 附件暂存失败不再静默吞 ─────────────────────────────────
 // 磁盘满/文件名含 Windows 非法字符时 writeFileSync 失败,原实现只 console.warn,
 // 用户拿到"看似成功"的不完整备份。改为计数返回,由调用方 reportError 上报
@@ -1092,7 +1128,9 @@ export function createSettingsBackupZipToPath(
     writeFileSync(
       join(stageDir, "settings.json"),
       rewritePcUrlsToAndroidUpload(
-        safeJsonStringify(rewriteAvatarsInSettings(scopedSettings, PC_AVATAR_TYPE_TO_ANDROID)),
+        safeJsonStringify(
+          rewriteAvatarsInSettings(stripProviderIconsForAndroid(scopedSettings), PC_AVATAR_TYPE_TO_ANDROID),
+        ),
         uploadPlan.backupNameById,
       ),
     );
@@ -1169,6 +1207,13 @@ export function createSettingsBackupZipToPath(
       const skillsStage = join(stageDir, "skills");
       mkdirSync(skillsStage, { recursive: true });
       copyDirRecursive(skillsDir, skillsStage);
+    // 媒体创作(media_creation/):安卓 v35 生成物目录,按不透明附件原样往返,跳过 .partial。
+    const mediaCreationDir = join(dataDir, "media_creation");
+    if (scope.attachments && existsSync(mediaCreationDir)) {
+      onProgress?.("正在打包媒体创作文件...");
+      const copiedMedia = copyOpaqueDirectory(mediaCreationDir, join(stageDir, "media_creation"), true);
+      if (copiedMedia > 0) console.log(`[backup] media_creation staged ${copiedMedia} file(s)`);
+    }
     }
     // P7:引擎会话状态(压缩记录)在会话行内,随 PC 库 dump 一体进备份——P5 的
     // pi-sessions/ jsonl 打包段随层退役,备份面回归"库即全部"。
@@ -1179,6 +1224,20 @@ export function createSettingsBackupZipToPath(
       const fontsStage = join(stageDir, "fonts");
       mkdirSync(fontsStage, { recursive: true });
       copyDirRecursive(fontsDir, fontsStage);
+    }
+    // PC 供应商 favicon 缓存:只带走被 scopedSettings.providers 引用的文件,导入端按同 id 恢复。
+    const referencedIconIds = collectReferencedCachedIconIds(scopedSettings.providers ?? []);
+    if (referencedIconIds.length > 0) {
+      const iconsStage = join(stageDir, "provider-icons");
+      mkdirSync(iconsStage, { recursive: true });
+      let stagedIcons = 0;
+      for (const iconId of referencedIconIds) {
+        const src = resolveCachedIconPath(iconId);
+        if (!src) continue;
+        copyFileSync(src, join(iconsStage, iconId));
+        stagedIcons += 1;
+      }
+      if (stagedIcons > 0) console.log(`[backup] provider-icons staged ${stagedIcons} file(s)`);
     }
     // 全局工作区指引(pc-data/AGENTS.md,引擎中立,对齐 APP 2689e753 的 ~/.agents 层):
     // 用户亲写的指令,PC→PC 迁移必须带上。只搬四个候选名(AGENTS.MD/CLAUDE.MD 大小写

@@ -44,7 +44,7 @@ export interface SettingsFocusTarget {
 
 export const useSettingsDialogStore = create<SettingsDialogState>(() => ({
   open: false,
-  section: "general",
+  section: "preferences",
   subBySection: {},
   search: "",
   navQuery: "",

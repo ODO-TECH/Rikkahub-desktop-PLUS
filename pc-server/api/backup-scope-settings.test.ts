@@ -137,22 +137,22 @@ describe("「全部数据」备份模式", () => {
   });
 });
 
-describe("Kelivo 兼容备份与「全部数据」互锁", () => {
+describe("Kelivo 兼容备份与「全部数据」共存（无互斥锁）", () => {
   test("Kelivo 兼容备份默认关闭；全量模式默认开启", () => {
     const fresh = normalizeState({ settings: {} as never });
     expect(fresh.settings.exportKelivoBackup).toBe(false);
     expect(fresh.settings.backupAllData).toBe(true);
   });
 
-  test("老 state 里 Kelivo 为开时，加载即锁定为逐项模式", () => {
+  test("老 state 里 Kelivo 为开时，加载保留 backupAllData 不被强制关闭", () => {
     const restored = normalizeState({
       settings: { exportKelivoBackup: true, backupAllData: true } as never,
     });
     expect(restored.settings.exportKelivoBackup).toBe(true);
-    expect(restored.settings.backupAllData).toBe(false);
+    expect(restored.settings.backupAllData).toBe(true);
   });
 
-  test("开启 Kelivo 兼容备份会关闭并锁住全部数据，关闭后才解锁", async () => {
+  test("开启 Kelivo 兼容备份不关闭「全部数据」，全量开关可随时切换", async () => {
     setState({
       settings: {
         exportKelivoBackup: false,
@@ -187,15 +187,17 @@ describe("Kelivo 兼容备份与「全部数据」互锁", () => {
     const enabled = await postKelivo({ exportKelivoBackup: true });
     expect(enabled?.status).toBe(200);
     expect(state.settings.exportKelivoBackup).toBe(true);
-    expect(state.settings.backupAllData).toBe(false);
-
-    const denied = await post({ allData: true });
-    expect(denied?.status).toBe(400);
-    expect(state.settings.backupAllData).toBe(false);
-
-    await postKelivo({ exportKelivoBackup: false });
-    const unlocked = await post({ allData: true });
-    expect(unlocked?.status).toBe(200);
     expect(state.settings.backupAllData).toBe(true);
+
+    const full = await post({ allData: true });
+    expect(full?.status).toBe(200);
+    expect(state.settings.backupAllData).toBe(true);
+    expect(state.settings.exportKelivoBackup).toBe(true);
+    expect(state.settings.kelivoSyncOptions.models).toBe(true);
+
+    const itemized = await post({ allData: false });
+    expect(itemized?.status).toBe(200);
+    expect(state.settings.backupAllData).toBe(false);
+    expect(state.settings.exportKelivoBackup).toBe(true);
   });
 });

@@ -4,8 +4,12 @@
 
 import { cn } from "~/lib/utils";
 import { windowDragRegionProps } from "~/components/window-controls";
+import { isTauriEnvironment } from "~/lib/system-info";
 
 export function SidebarBrandRow({ className }: { className?: string }) {
+  // Web 浏览器不显示左上角 Logo + RikkaHub 品牌行（避免浪费纵向空间）；
+  // 桌面 Tauri App 内保留品牌行与窗口拖拽区不变。
+  if (!isTauriEnvironment()) return null;
   // data-titlebar-chrome:顶带 chrome 标记。data-titlebar-brand:品牌行专属标记——
   // 设置模态打开时品牌行不隐去,留在原地被模态毛玻璃遮罩盖住(模糊可见,用户要求),
   // 关模态无需重现;窗控条 [-口×] 则由 app.css 的隐藏规则交给替身清晰副本。

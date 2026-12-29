@@ -3,7 +3,7 @@
 // 逻辑），忽略逐项开关；关闭后才显示并按 12 个类别逐项备份。同一次选择同时决定本地备份、
 // WebDAV / S3 云备份与 Kelivo 导入的范围。
 // 模式持久化在 settings.backupAllData，逐项选择在 settings.backupScope，分别布尔合并。
-// Kelivo 兼容备份默认关闭；它与完整备份不对齐，开启后只能按细项导出——「全部数据」被锁定。
+// Kelivo 兼容备份默认关闭；开启后额外附带 Kelivo 兼容包，同样遵循这里选择的备份范围。
 
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -39,12 +39,10 @@ export function SyncOptionsCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const { exporting, importing } = useBackupTaskStore();
   const scope = settings.backupScope;
-  const exportEnabled = settings.exportKelivoBackup === true;
   // 「全部数据」是独立备份模式（上游桌面端的完整备份逻辑）：开启时忽略 12 个逐项开关，
   // 一次备齐全部数据；关闭后才按下面勾选的类别执行，逐项值原样保留供下次使用。
-  // Kelivo 兼容包只能按细项生成，开启期间「全部数据」锁定关闭（后端也强制同款规则）。
-  const lockedByKelivo = exportEnabled;
-  const allData = !lockedByKelivo && settings.backupAllData !== false;
+  const allData = settings.backupAllData !== false;
+  const exportEnabled = settings.exportKelivoBackup === true;
   const selectedCount = SYNC_OPTIONS.filter((option) => scope[option.key]).length;
 
   const toggleOption = (key: ScopeKey, checked: boolean) => {
@@ -78,12 +76,8 @@ export function SyncOptionsCard({ settings }: { settings: Settings }) {
   const toggleExport = (checked: boolean) => {
     const current = useSettingsStore.getState().settings ?? settings;
     const previousExport = current.exportKelivoBackup === true;
-    const previousAllData = current.backupAllData !== false;
-    // 开启 Kelivo 兼容备份立即锁定为细项导出，避免「完整 zip + 半套 Kelivo 包」错位。
-    patchSettingsLocal({
-      exportKelivoBackup: checked,
-      ...(checked ? { backupAllData: false } : {}),
-    });
+    // Kelivo 兼容包跟随当前同步选项/完整备份范围，不再锁定或关闭「全部数据」。
+    patchSettingsLocal({ exportKelivoBackup: checked });
     api
       .post<{ exportKelivoBackup: boolean; backupAllData?: boolean }>("settings/kelivo-sync", { exportKelivoBackup: checked })
       .then((result) => {
@@ -93,7 +87,7 @@ export function SyncOptionsCard({ settings }: { settings: Settings }) {
         });
       })
       .catch((error) => {
-        patchSettingsLocal({ exportKelivoBackup: previousExport, backupAllData: previousAllData });
+        patchSettingsLocal({ exportKelivoBackup: previousExport });
         toast.error(error instanceof Error ? error.message : t("settings:common.save_failed"));
       });
   };
@@ -112,23 +106,17 @@ export function SyncOptionsCard({ settings }: { settings: Settings }) {
     >
       <div className="mt-3 space-y-3">
         <Notice>
-          {lockedByKelivo
-            ? t("settings:data.sync_options_kelivo_lock")
-            : allData
-              ? t("settings:data.sync_options_full_note")
-              : t("settings:data.sync_options_global")}
+          {allData ? t("settings:data.sync_options_full_note") : t("settings:data.sync_options_global")}
         </Notice>
         <div className="rounded-[var(--ds-radius-md)] border border-[var(--ds-divider)] px-4 py-2">
           <label
-            className={`flex items-start gap-2.5 rounded-[var(--ds-radius-md)] px-2 py-1.5 transition-colors ${
-              lockedByKelivo ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-[var(--ds-on-surface)]"
-            }`}
+            className="flex cursor-pointer items-start gap-2.5 rounded-[var(--ds-radius-md)] px-2 py-1.5 transition-colors hover:bg-[var(--ds-on-surface)]"
           >
             <Checkbox
               className="mt-0.5"
               checked={allData}
               onCheckedChange={(checked) => toggleAllData(checked === true)}
-              disabled={exporting || importing || lockedByKelivo}
+              disabled={exporting || importing}
             />
             <span className="min-w-0">
               <span className="block text-sm text-[var(--ds-text-primary)]">{t("settings:data.sync_all")}</span>

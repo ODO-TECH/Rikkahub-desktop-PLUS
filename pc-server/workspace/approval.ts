@@ -21,6 +21,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import type { JsonValue, WorkspacePermissionPreset } from "../foundation/types";
 import type { ToolBoundaryAccess, ToolBoundaryTargetScope } from "../foundation/tool-boundary";
 import { resolveToCwd } from "./tools/path-utils";
+import { auditCommand } from "./command-audit";
 
 export const WORKSPACE_TOOL_NAMES = ["read", "read_files", "write", "edit", "bash", "grep", "find", "ls"] as const;
 
@@ -125,7 +126,7 @@ export function workspaceCallApprovalReason(
   if (READONLY_TOOL_NAMES.has(tool) || preset === "full_access") return null;
   if (preset === "confirm_each") return "";
   if (tool === "bash") {
-    const reason = findDangerousCommandReason(String(args.command ?? ""));
+    const reason = bashCommandApprovalReason(String(args.command ?? ""));
     return reason ? `Destructive command pattern: ${reason}` : null;
   }
   // balanced 档 write/edit:目标在边界外 → 审批。路径解析用与工具内核同一 resolveToCwd
@@ -138,7 +139,10 @@ export function workspaceCallApprovalReason(
   if (ctx.approvalExemptWritePrefixes?.some((prefix) => isLexicallyInsideRoot(resolved, prefix))) return null;
   if (!isLexicallyOutsideRoot(resolved, ctx.root)) return null;
   if (ctx.sandboxBoundaryActive) {
-    return `Blocked by the system sandbox boundary: writes outside the workspace are rejected by the operating system (${resolved}). Work inside the workspace instead.`;
+    // S5(plan-audit-upgrade §S5):边界实测生效时,区外写入被内核直接拒绝。审批卡不撤销
+    // ——它仍是"知情同意门"(用户能看到模型想干什么),但文案如实说明系统会拦、批了也写不进去,
+    // 引导改用区内路径。失败关闭原则:探针没证明生效时走下面的普通必审文案。
+    return `Blocked by the system sandbox boundary: writes outside the workspace are rejected by the operating system, so approving will not help (${resolved}). Ask the model to work inside the workspace.`;
   }
   return `Writes outside the workspace: ${resolved}`;
 }
@@ -167,6 +171,26 @@ const DANGEROUS_PATTERNS: ReadonlyArray<readonly [string, RegExp, string]> = [
   ["reg_delete_hklm", /\breg\s+delete\s+(["']?)HK(LM|EY_LOCAL_MACHINE)\b/i, "registry hive deletion (HKLM)"],
   // fork 炸弹
   ["fork_bomb", /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:/, "fork bomb"],
+
+  // ── S2 扩充(plan-audit-upgrade §4;来源见 docs/audit-rules-raw/) ──────────────────
+  // 管道执行远程脚本(l3hub WorkspaceCommandPolicy.kt:154)
+  ["curl_pipe_sh", /\b(curl|wget)\b[^\n|;]*\|\s*(sudo\s+)?(ba|z|fi)?sh\b/, "pipe a remote script into a shell"],
+  // git 破坏性操作(l3hub:155-157 + zcode safety.bash.*)
+  ["git_push_force", /\bgit\s+push\b[^\n]*\s(--force-with-lease|--force|-f)\b/, "force push"],
+  ["git_reset_hard", /\bgit\s+reset\b[^\n]*--hard\b/, "hard reset (discards working tree changes)"],
+  ["git_clean_force", /\bgit\s+clean\b[^\n]*\s-[A-Za-z]*[xdf]/, "delete untracked files (git clean -xdf)"],
+  ["git_stash_clear", /\bgit\s+stash\s+clear\b/, "drop all stashes"],
+  // 镜像/同步删除(zcode safety.bash.rsync-delete / robocopy-delete,无 AST 用正则近似)
+  ["rsync_delete", /\brsync\b[^\n]*(--delete(-\w+)?\s|--delete$|-del\s)/, "rsync deletion mode"],
+  ["robocopy_mir", /\brobocopy\b[^\n]*\/(MIR|PURGE)\b(?![^\n]*\/L\b)/i, "robocopy mirror/purge"],
+  // rm 走私变体(minimax LEGACY_DELETE_BYPASS)
+  ["wrapper_smuggle_rm", /\b(?:busybox|command)(?:\s+--)?\s+rm\s/, "recursive delete smuggled through a shell wrapper"],
+  ["env_smuggle_rm", /\benv(?:\s+-\w+)*\s+rm\s/, "recursive delete smuggled through env"],
+  ["backslash_smuggle_rm", /(?:^|[\s;&|])\\rm\s/, "recursive delete via backslash alias bypass"],
+  // 其他
+  ["history_clear", /\bhistory\s+-c\b/, "clear shell history"],
+  ["shutdown_power", /\b(shutdown|reboot|poweroff|halt)\b/, "power state change"],
+  ["find_delete", /\bfind\b[^\n]*\s-delete\b/, "find -delete removes matched files"],
 ];
 
 /** 命中返回规则 id + 人话说明(进拦截文案),未命中返回 null。id 用于 run 流水复盘,
@@ -183,4 +207,24 @@ export function findDangerousCommandRule(command: string): { id: string; reason:
 /** 命中返回人话说明(进拦截文案),未命中返回 null。 */
 export function findDangerousCommandReason(command: string): string | null {
   return findDangerousCommandRule(command)?.reason ?? null;
+}
+
+/** bash 命令在 balanced 档的审批缘由(S1 统一入口,plan-audit-upgrade §4)。
+ *  判定顺序:①危险原文正则(双保险,不走分词)→ ②真分词:parse=unsupported 必审(R2)
+ *  → ③段级危险(如 find -delete 这类只读命令的写形态)→ 否则免审。
+ *  S2:整条命令全部段落命中 WORKFLOW_ALLOW(仓库拉取/装依赖/构建测试)→ 免审(R6)。 */
+export function bashCommandApprovalReason(command: string): string | null {
+  const normalized = command.trim();
+  if (!normalized) return null;
+  const direct = findDangerousCommandRule(normalized);
+  if (direct) return direct.reason;
+  const audit = auditCommand(normalized);
+  if (audit.parse === "unsupported") {
+    return "command uses shell constructs that cannot be analyzed safely (command substitution, process substitution, heredoc, or unclosed quotes)";
+  }
+  if (audit.risk === "dangerous") {
+    return `command contains a dangerous argument form (${audit.ruleId ?? "segment rule"})`;
+  }
+  if (audit.workflowRule) return null; // 工作模式:免弹窗
+  return null;
 }

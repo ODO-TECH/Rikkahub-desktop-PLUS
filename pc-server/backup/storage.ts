@@ -440,7 +440,9 @@ export function s3PresignUrl(config: S3Config, key: string, expiresSeconds: numb
 }
 
 export async function s3ListBackups(config: S3Config) {
-  const prefix = `${s3Prefix()}backup_`;
+  // 对齐 Android S3Sync:列表 prefix 用目录前缀 rikkahub_backups/(而非 backup_),
+  // 这样 backup_* 与 kelivo_backup_* sibling 都能被列出/恢复;再在解析层过滤直系子项。
+  const prefix = s3Prefix();
   const items: Array<{ href: string; displayName: string; size: number; lastModified: string }> = [];
   // 5-7:ListObjectsV2 单页最多 1000 个对象,按 continuation-token 翻页,长期用户的
   // 备份列表不再截断。上限 50 页(5 万对象)防畸形响应死循环。
@@ -470,7 +472,10 @@ function collectS3Contents(text: string, items: Array<{ href: string; displayNam
     const lastMatch = block.match(/<LastModified>([\s\S]*?)<\/LastModified>/);
     if (!keyMatch) continue;
     const fileKey = keyMatch[1];
-    const displayName = fileKey.split("/").pop() ?? fileKey;
+    const keyPrefix = s3Prefix();
+    if (!fileKey.startsWith(keyPrefix)) continue;
+    const displayName = fileKey.slice(keyPrefix.length);
+    if (!displayName || displayName.includes("/")) continue;
     // Accept .zip (current cross-platform format) and .json (legacy PC backups).
     if (!/^(?:backup_|kelivo_backup_).*\.(zip|json)$/i.test(displayName)) continue;
     items.push({

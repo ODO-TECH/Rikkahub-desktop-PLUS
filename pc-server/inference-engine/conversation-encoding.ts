@@ -15,6 +15,7 @@ import { GOOGLE_SAFETY_SETTINGS, apiContentFromParts, apiContentText, appendAssi
 import { responsesHistoryReasoningAllowed } from "../model-providers/request-dialect";
 import { isEmptyAssistantPlaceholder } from "./parts";
 import { enrichMessages, templateVariables } from "./message-enrichment";
+import { expandNotices } from "./notices";
 import { parseEngineCompactions, pinnedMessagesInRange, reserveTokensFor, resolveCompactionBlocks } from "./engine-compaction";
 import { modelsDevCache } from "./providers";
 import { readDynamicRecallBlock } from "../memory/dynamic-recall";
@@ -260,7 +261,8 @@ export function conversationTransformedMessages(
   if (systemWithInjections) {
     internalMessages.push(message("SYSTEM", [{ type: "text", text: systemWithInjections }]));
   }
-  internalMessages.push(...enriched.messages);
+  // notice 在输入变换之后拆开(照 APP):变换不碰它,前缀不变。
+  internalMessages.push(...expandNotices(enriched.messages));
   if (options?.dynamicRecall || options?.moodInjection) {
     // 易变块贴在最新 USER 消息末尾:Google / Responses 会丢弃序列中段的
     // system 消息,尾部 SYSTEM 在三家方言里并不可靠;用户消息是唯一处处保真的插槽。

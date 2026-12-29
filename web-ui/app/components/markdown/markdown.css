@@ -268,3 +268,10 @@
 .markdown .citation-badge {
   @apply inline-flex items-center justify-center rounded-full bg-primary/15 px-1.5 py-1 text-micro leading-none font-mono text-primary no-underline cursor-pointer hover:bg-primary/25 transition-colors;
 }
+
+/* KaTeX：超宽块级公式横向滚动，不撑破聊天气泡 */
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}

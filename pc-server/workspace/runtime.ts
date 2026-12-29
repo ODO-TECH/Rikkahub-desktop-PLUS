@@ -40,12 +40,13 @@ import {
   WorkspaceBoundaryError,
 } from "./boundary";
 import {
-  findDangerousCommandReason,
+  bashCommandApprovalReason,
   isWorkspaceToolName,
   workspaceCallTargetScope,
   workspaceToolAccess,
   type WorkspaceToolName,
 } from "./approval";
+import { evaluateUserAuditCommand, userAuditDenyMessage } from "./user-audit-rules";
 import { sandboxBoundaryActive } from "./sandbox";
 import { buildWorkspaceBoundarySnapshot } from "./boundary-snapshot";
 import { observeToolBoundarySafely, type ToolBoundaryObserver } from "../foundation/tool-boundary";
@@ -61,7 +62,7 @@ import { sweepWorkspaceReservedNameArtifacts } from "./files";
 import { createGrepTool } from "./tools/grep";
 import { createFindTool } from "./tools/find";
 import { createLsTool } from "./tools/ls";
-import { getShellConfig, resetShellConfigCache } from "./tools/shell";
+import { getShellConfig, onShellConfigInvalidated, resetShellConfigCache } from "./tools/shell";
 import type { WorkspaceToolDefinition, WorkspaceToolOutput } from "./tools/types";
 import {
   decorateReadOutput,
@@ -84,17 +85,33 @@ import {
 
 // ----- shell 可用性探针(进程级缓存;Windows 无 Git Bash → bash 工具不挂载,§5.1) -----
 
-let shellProbe: { available: boolean; error?: string } | null = null;
+interface ShellProbe {
+  available: boolean;
+  error?: string;
+  /** 探测时刻(epoch ms)。仅失败态用它做 TTL 判据(S2)。 */
+  at: number;
+}
+
+let shellProbe: ShellProbe | null = null;
+
+/** S2(plan-sandbox-bash-fix §4):失败态缓存 TTL。
+ *  内嵌 bash 落地/用户装 Git 都不必等手动点"重探"——过期即重探。
+ *  成功态不设 TTL:可用不会自行退化,唯一退化路径(shellPath 变更)已显式 refresh。 */
+export const SHELL_PROBE_FAILURE_TTL_MS = 30_000;
 
 export function shellAvailability(): { available: boolean; error?: string } {
+  // 失败态过期 → 丢缓存重探(S2)。成功态永久命中。
+  if (shellProbe && !shellProbe.available && Date.now() - shellProbe.at > SHELL_PROBE_FAILURE_TTL_MS) {
+    shellProbe = null;
+  }
   if (!shellProbe) {
     try {
       // 空串 → undefined 走自动探测;非空 = 用户显式指定的 bash 路径(最高优先级)。
       // state?. 可选链对齐 workspace/index.ts 范式:测试/未初始化时 state 为空,取 undefined。
       getShellConfig(state?.settings?.shellPath || undefined);
-      shellProbe = { available: true };
+      shellProbe = { available: true, at: Date.now() };
     } catch (err) {
-      shellProbe = { available: false, error: err instanceof Error ? err.message : String(err) };
+      shellProbe = { available: false, error: err instanceof Error ? err.message : String(err), at: Date.now() };
     }
   }
   return shellProbe;
@@ -103,8 +120,15 @@ export function shellAvailability(): { available: boolean; error?: string } {
 /** 用户装完 Git Bash 后从 UI 触发重探;单测亦用。shell.ts 的验证缓存一并清。 */
 export function refreshShellAvailability(): void {
   shellProbe = null;
-  resetShellConfigCache();
+  resetShellConfigCache(); // 会经 onShellConfigInvalidated 回调再次清 shellProbe,幂等
 }
+
+// S1(plan-sandbox-bash-fix §4):shell.ts 任何缓存失效(典型:内嵌 bash 后台落地成功)
+// 都必须连带清本层的 shellProbe——否则 mountedWorkspaceToolNames 读到旧的 available:false,
+// bash 工具永不挂载(沙盒档必经此路径)。注册在模块加载时完成,依赖方向仍是 runtime → shell。
+onShellConfigInvalidated(() => {
+  shellProbe = null;
+});
 
 // ----- 会话 → 工作区运行时解析 -----
 
@@ -478,12 +502,18 @@ export async function executeWorkspaceToolCore(
       }
     }
     const command = requireStringArg(args, "command", name);
-    const dangerReason = findDangerousCommandReason(command);
+    // S4(plan-audit-upgrade §S4):用户 deny 规则 = forbidden 语义,任何档位/批准都不可执行。
+    // 审批层对 deny 不弹卡(弹了用户还能批,等于假拦截),硬拒是这里的唯一出口。
+    const denyVerdict = evaluateUserAuditCommand(command);
+    if (denyVerdict?.action === "deny") {
+      throw new Error(userAuditDenyMessage(denyVerdict));
+    }
+    // S1(plan-audit-upgrade §4):执行层兜底与审批层共用同一判定入口(bashCommandApprovalReason
+    // = 原文正则 + 真分词三态)。能走到这里说明调用绕过了审批(历史残留恢复等),按档位语义拒绝。
+    // full_access 档"不受限制操作电脑文件"——S1 起危险项仍兜底(R1 红线由 S2 落地;本阶段
+    // 保持既有 full_access 放行语义不变,避免与现有测试/发布行为冲突)。
+    const dangerReason = bashCommandApprovalReason(command);
     if (dangerReason && !context?.userApproved && runtime.workspace.permissionPreset !== "full_access") {
-      // 危险命令执行层兜底(权限档位改版):正常路径下 confirm_each/balanced 档的危险
-      // 命令在预扫描就挂了 pending 卡,用户批准 → userApproved → 知情同意放行;能走到
-      // 这里说明调用绕过了审批(历史残留恢复等),按档位语义拒绝。full_access 档
-      // "不受限制操作电脑文件",不拦(用户选择该档即知情)。
       throw new Error(
         `Command blocked by safety policy: it matches a destructive pattern (${dangerReason}) and was NOT executed. ` +
           `Ask the user to approve it explicitly, or ask them to run it manually.`,

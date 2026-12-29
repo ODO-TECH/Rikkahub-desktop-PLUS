@@ -42,11 +42,20 @@ type DragSession = {
   from: number;
   /** 当前投影槽位(松手即 onMove 的 to)。 */
   current: number;
-  /** 起拖 Y,被拖行位移 = clientY - startY。 */
-  startY: number;
-  /** 槽位几何:首行槽位相对列表容器的偏移(恒定),与行步长(行高+间距)。 */
-  slotOffset: number;
-  slotStep: number;
+ /** 起拖 Y,被拖行位移 = clientY - startY。 */
+ startY: number;
+  /** 最近一次指针 Y(自动滚动每帧都要用它重算投影,不能用起拖时的旧坐标)。 */
+  pointerY: number;
+  /** 起拖时滚动容器的 scrollTop(滚轮/自动滚之后位移要补上滚动量)。 */
+  startScrollTop: number;
+  /** 起拖时滚动容器的可滚上限(起拖瞬间尚无 translate,溢出未被撑大)。 */
+  maxScrollTop: number;
+  /** 被拖行中心可位移的上下界(首槽/末槽):不许被拖出列表范围。 */
+  minShift: number;
+  maxShift: number;
+/** 槽位几何:首行槽位相对列表容器的偏移(恒定),与行步长(行高+间距)。 */
+ slotOffset: number;
+ slotStep: number;
   /** 松手时的提交回调(由起拖入口注入)。 */
   onCommit: (from: number, to: number) => void;
   /** 滚动祖先(双栏内滚容器;无则不自动滚)。 */
@@ -82,6 +91,8 @@ function findScroller(element: HTMLElement): HTMLElement | null {
  *   第 K 行的视觉中线在 A 原中线 + K*step 处(中线间距 = step);
  *   A 中心过第 K 行中线 ⟺ d ≥ K*step − H/2(A 中心先于「底缘对齐」H/2 就压到中线)。
  *   ⟹ n = floor((d + H/2)/step),to = clamp(from + n, 0, count)。
+ *   ⟹ n = floor((d + H/2)/step),to = clamp(from + n, 0, count-1)(count-1 = 末槽,拖动
+ *   位移本身也被夹在首末槽之间,见 dragMove 的 minShift/maxShift)。
  * floor 产出逐级整数,每次只前进一格,天然无「越滑越提前」的累积。
  *
  * 为什么判定项必须是 H/2 而非 step/2:二者相差半个行间距 g/2。若用 step/2(=H/2+g/2),
@@ -93,8 +104,8 @@ function dropSlotAt(s: DragSession, pointerShift: number): number {
   const step = s.slotStep;
   const H = s.rows[s.from].getBoundingClientRect().height;
   if (step <= 0 || H <= 0) return s.from;
-  const n = Math.floor((pointerShift + H / 2) / step);
-  return Math.min(count, Math.max(0, s.from + n));
+ const n = Math.floor((pointerShift + H / 2) / step);
+  return Math.min(count - 1, Math.max(0, s.from + n));
 }
 
 /**
@@ -122,27 +133,38 @@ function projectShifts(s: DragSession, to: number): void {
 }
 
 /** 自动滚动:指针在滚动容器上下 32px 缘内时持续滚,投影随指针同步刷新。 */
-function autoScrollTick(s: DragSession, clientY: number): void {
+function autoScrollTick(s: DragSession): void {
   const scroller = s.scroller;
   if (scroller) {
     const rect = scroller.getBoundingClientRect();
     const edge = 32;
     const top = rect.top + edge;
     const bottom = rect.bottom - edge;
+    const clientY = s.pointerY;
     let speed = 0;
     if (clientY < top) speed = -Math.min(12, (top - clientY) / 2 + 2);
     else if (clientY > bottom) speed = Math.min(12, (clientY - bottom) / 2 + 2);
-    if (speed !== 0) {
-      scroller.scrollTop += speed;
-      dragMove(s, clientY);
-    }
+   if (speed !== 0) {
+     const before = scroller.scrollTop;
+      // 上限锁在起拖时的真实可滚底:被拖行的 translate 会把滚动容器的可滚动溢出撑大,
+      // 不锁就会一路滚进内容底下的空白区(松手又弹回,观感像列表被拖出界)。
+      scroller.scrollTop = Math.max(0, Math.min(s.maxScrollTop, before + speed));
+     // 滚动真的动了才重算投影;滚到头不动时重算也没有意义(且会白白重写样式)。
+     if (scroller.scrollTop !== before) dragMove(s, s.pointerY);
+   }
   }
-  s.scrollRaf = requestAnimationFrame(() => autoScrollTick(s, clientY));
+  s.scrollRaf = requestAnimationFrame(() => autoScrollTick(s));
 }
 
 function dragMove(s: DragSession, clientY: number): void {
-  const pointerShift = clientY - s.startY;
-  // 投影槽 = 被拖行中心(= 布局中心 + pointerShift)越过目标行视觉中线的那个槽。
+  s.pointerY = clientY;
+  // 位移必须补上容器自身的滚动量:autoScroll/滚轮把内容滚走多少,被拖行就得多走多少,
+  // 槽位与视觉位移才都跟内容(行)走,而不是跟着视口走。
+ const scrollShift = s.scroller ? s.scroller.scrollTop - s.startScrollTop : 0;
+  // 位移夹在首槽/末槽之间:末位行不许再被拖着往下跑、首位行不许往上跑(越界位移改不了
+  // 顺序,只会让行飘出列表、把滚动容器撑进空白)。
+  const pointerShift = Math.max(s.minShift, Math.min(s.maxShift, clientY - s.startY + scrollShift));
+ // 投影槽 = 被拖行中心(= 布局中心 + pointerShift)越过目标行视觉中线的那个槽。
   // 判定用 pointerShift(被拖行中心的位移)直接进 dropSlotAt 的中心对中心模型;
   // 被拖行布局位静止(DOM 顺序不动),位移合成每帧稳定,快拖慢拖手感一致。
   const to = dropSlotAt(s, pointerShift);
@@ -225,10 +247,15 @@ export function startRowDrag(event: React.PointerEvent, onCommit: (from: number,
       list,
       rows,
       from,
-      current: from,
-      startY: clientY,
-      slotOffset,
-      slotStep: step,
+     current: from,
+    startY: clientY,
+     pointerY: clientY,
+     startScrollTop: scroller ? scroller.scrollTop : 0,
+      maxScrollTop: scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0,
+      minShift: from > 0 ? -from * step : 0,
+      maxShift: from < rows.length - 1 ? (rows.length - 1 - from) * step : 0,
+    slotOffset,
+    slotStep: step,
       onCommit,
       scroller,
       scrollRaf: 0,
@@ -256,7 +283,9 @@ export function startRowDrag(event: React.PointerEvent, onCommit: (from: number,
       document.body.classList.remove("rk-dragging-cursor");
       document.body.style.userSelect = previousUserSelect;
     };
-    s.scrollRaf = requestAnimationFrame(() => autoScrollTick(s, clientY));
+    // 注意:不能把起拖时的 clientY 闭包进每一帧——指针早已移走,旧坐标会让自动滚动
+    // 每帧把投影重置回起点(起拖点落在容器 32px 缘内时,整行被钉在原地「拖不动」)。
+    s.scrollRaf = requestAnimationFrame(() => autoScrollTick(s));
   };
 
   window.addEventListener("pointermove", onMove);

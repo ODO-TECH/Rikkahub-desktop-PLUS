@@ -1,0 +1,87 @@
+{
+  "base": "http://127.0.0.1:17502",
+  "sandbox": {
+    "tier": "restricted",
+    "measured": "enforced",
+    "boundaryActive": true,
+    "insideWritable": true,
+    "probePath": "C:\\Users\\ZJW\\AppData\\Local\\Temp",
+    "probeError": "EPERM: EPERM: operation not permitted, open 'C:\\Users\\ZJW\\AppData\\Local\\Temp\\.rikkahub-sandbox-probe-outside.tmp'",
+    "mechanism": "windows_integrity",
+    "filesystem": {
+      "scope": "integrity_write",
+      "landlockAbi": null,
+      "metadataProtected": false
+    },
+    "syscalls": {
+      "filtered": null,
+      "noNewPrivileges": null
+    },
+    "resources": {
+      "mechanism": "job_object",
+      "state": "enforced",
+      "memoryBytes": null,
+      "processLimit": 4096,
+      "countsThreads": false,
+      "cpus": null,
+      "detail": "Job memory counts committed bytes; CPU and memory are unlimited by default."
+    },
+    "network": "not_configured",
+    "configurable": true,
+    "rwMounts": [],
+    "notes": [
+      "完整性标签:成功标注 3 个目录;已标为 Low 可写:D:\\My Work\\软件\\rikkahub\\reimuII\\.audit-e2e\\data-b、D:\\My Work\\软件\\rikkahub\\reimuII\\.audit-e2e\\ext-ws、D:\\My Work\\软件\\rikkahub\\reimuII\\.audit-e2e\\extra-ws。",
+      "资源限制:enforced;Job memory counts committed bytes; CPU and memory are unlimited by default."
+    ],
+    "checkedAt": 1796878126452
+  },
+  "rows": [
+    {
+      "name": "① 沙盒 measured=enforced",
+      "ok": true,
+      "detail": "tier=restricted measured=enforced mechanism=windows_integrity active=true"
+    },
+    {
+      "name": "① 机制为 windows_integrity",
+      "ok": true,
+      "detail": "mechanism=windows_integrity"
+    },
+    {
+      "name": "①b 内置 bash 自动可用(S1)",
+      "ok": true,
+      "detail": "available=true embeddedReady=true landing=false"
+    },
+    {
+      "name": "①b bash 已挂载到工具面(S1)",
+      "ok": true,
+      "detail": "mountedTools=[\"read\",\"read_files\",\"bash\",\"edit\",\"write\"]"
+    },
+    {
+      "name": "② 区内 write 成功",
+      "ok": true,
+      "detail": "exists=true out={\"type\":\"text\",\"text\":\"Successfully wrote 6 bytes to D:\\\\My Work\\\\软件\\\\rikkahub\\\\reimuII\\\\.audit-e2e\\\\ext-ws\\\\in-sandbox.txt\"}"
+    },
+    {
+      "name": "③ 区外写批准后仍被拒(S5)",
+      "ok": true,
+      "detail": "card=false exists=false state=approved msg={\"type\":\"text\",\"text\":\"Access denied: path resolves outside the workspace boundary. Workspace root: D:\\\\My Work\\\\软件\\\\rikkahub\\\\reimuII\\\\.audit-e2e\\\\ext-ws. Requ"
+    },
+    {
+      "name": "④ dataDir/home 与 tmp 改道目录存在",
+      "ok": true,
+      "detail": "home=true tmp=true"
+    },
+    {
+      "name": "⑤ debug/api 转发沙盒状态一致",
+      "ok": true,
+      "detail": "forward={\"tier\":\"restricted\",\"measured\":\"enforced\",\"boundaryActive\":true,\"insideWritable\":true,\"probePath\":\"C:\\\\Users\\\\ZJW\\\\AppD"
+    },
+    {
+      "name": "⑤ 上帝端口可用",
+      "ok": true,
+      "detail": "{\"ok\":true,\"pid\":19028,\"version\":\"0.2.3\",\"dataDir\":\"D:\\\\My Work\\\\软件\\\\rikkahub\\\\reimuII\\\\.audit-e2e\\\\data-b\",\"startedAt\":1796878126418,\"uptimeSec\":70,\"mainPort\":"
+    }
+  ],
+  "pass": 9,
+  "fail": 0
+}

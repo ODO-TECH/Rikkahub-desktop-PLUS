@@ -23,6 +23,10 @@ interface ShellStatus {
   available: boolean;
   error: string | null;
   mountedTools: string[];
+  /** S3(plan-sandbox-bash-fix §4):内嵌 bash 已落地可用 */
+  embeddedReady?: boolean;
+  /** S3:内嵌 bash 正在后台落地 */
+  embeddedLanding?: boolean;
 }
 
 /** 服务端探测是进程级缓存,前端模块级镜像一份,避免每次进空态页都发请求。 */
@@ -77,7 +81,17 @@ export function WorkspaceShellNotice() {
         <SquareTerminal className="size-3.5 shrink-0" strokeWidth={2} />
         {t("workspace.shell.title")}
       </div>
-      <p className="mt-1.5 text-muted-foreground text-xs leading-relaxed">{t("workspace.shell.desc")}</p>
+      <p className="mt-1.5 text-muted-foreground text-xs leading-relaxed">
+        {/* S3:三种情况分开说,不再一律"稍等一会儿"——
+            · 正在落地:可以等,给自动刷新提示
+            · 已就绪但探测失败:确实不可用,指向重探/指定路径
+            · 未落地且未进行:引导装 Git 或指定路径 */}
+        {status.embeddedLanding
+          ? t("workspace.shell.desc_preparing")
+          : status.embeddedReady
+            ? t("workspace.shell.desc_ready_but_failed")
+            : t("workspace.shell.desc")}
+      </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <Button
           type="button"

@@ -9,6 +9,7 @@ import type { StoredFile } from "../../foundation/types";
 import { filesDir } from "../../foundation/paths";
 import { saveState, state } from "../../persistence/json-store";
 import { extractedTextPath, isExtractableDocument } from "../../files/index";
+import { collectLiveReferencedFileIds } from "../../files/live-refs";
 import { ensureExtractedTextAsync, getExtractionStatus } from "../../files/extraction";
 import { error, json, mime } from "../request";
 
@@ -112,6 +113,11 @@ export async function handleFileRoutes(request: Request, _url: URL, path: string
   const fileDelete = path.match(/^files\/(\d+)$/);
   if (fileDelete && request.method === "DELETE") {
     const deleteId = Number(fileDelete[1]);
+    // 草稿移除附件等入口只是「提名」:仍被生图/媒体账本、设置或任一存活会话消息(含内存排队项)
+    // 持有的文件一律保留,不做物理删除。
+    if (collectLiveReferencedFileIds().has(deleteId)) {
+      return json({ status: "retained" });
+    }
     const target = state.files.find((item) => item.id === deleteId);
     state.files = state.files.filter((item) => item.id !== deleteId);
     // 5-7:此前只删账本条目,物理字节永久残留(导出会跳过孤儿,纯磁盘泄漏)。

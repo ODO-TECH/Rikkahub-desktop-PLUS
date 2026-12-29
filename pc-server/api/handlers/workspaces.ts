@@ -12,11 +12,31 @@ import { deleteWorkspaceEntry, listWorkspaceDir, previewWorkspaceFile, readWorks
 import { mountedWorkspaceToolNames, refreshShellAvailability, shellAvailability } from "../../workspace/runtime";
 import { resolveSshBinding } from "../../ssh/workspace-binding";
 import { SshInputError } from "../../ssh/errors";
+import { embeddedBashAvailableSync, embeddedBashLandingInProgress } from "../../workspace/tools/embedded-bash";
 import { error, json, readJson } from "../request";
 
-export function shellStatusPayload(): { available: boolean; error: string | null; mountedTools: string[] } {
+/** S3(plan-sandbox-bash-fix §4):载荷带上内嵌 bash 的就绪/进行中状态。
+ *  前端据此区分"正在准备,可以等"与"确实不可用,要用户动手"——
+ *  历史文案把两种情况混成同一句"稍等一会儿",用户等不到也得不到指引。
+ *  纯增字段,旧前端忽略即保持原行为。 */
+export function shellStatusPayload(): {
+  available: boolean;
+  error: string | null;
+  mountedTools: string[];
+  embeddedReady: boolean;
+  embeddedLanding: boolean;
+} {
   const shell = shellAvailability();
-  return { available: shell.available, error: shell.error ?? null, mountedTools: [...mountedWorkspaceToolNames()] };
+  // 内嵌 bash 是 Windows 专属兜底;非 win 平台这两项恒 false。
+  const embeddedReady = process.platform === "win32" ? embeddedBashAvailableSync() !== null : false;
+  const embeddedLanding = process.platform === "win32" ? embeddedBashLandingInProgress() : false;
+  return {
+    available: shell.available,
+    error: shell.error ?? null,
+    mountedTools: [...mountedWorkspaceToolNames()],
+    embeddedReady,
+    embeddedLanding,
+  };
 }
 
 function toDto(workspace: Workspace): WorkspaceDto {

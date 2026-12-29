@@ -410,12 +410,14 @@
     },
     "shell": {
       "title": "未找到可用的 bash 终端",
-      "desc": "内置终端正在后台准备，稍候重新检测即可；也可以在设置里指定自己的 bash 路径。在此之前，AI 已自动改挂内置的 grep / find / ls 只读检索工具。",
+      "desc": "AI 已自动改挂内置的 grep / find / ls 只读检索工具。可以安装 Git for Windows，或在设置里指定自己的 bash 路径。",
+      "desc_preparing": "内置终端正在后台准备（通常几秒），就绪后工具面会自动切换。在此之前，AI 使用内置的 grep / find / ls 只读检索工具。",
+      "desc_ready_but_failed": "内置终端已就绪但启动失败，通常是杀毒软件拦截了随包二进制或权限不足——可以点重新检测，或在设置里指定自己的 bash 路径。",
       "set_path": "指定 bash 路径",
       "install": "下载 Git for Windows",
       "recheck": "重新检测",
       "recheck_ok": "检测成功，bash 已可用，会话将挂载完整工具",
-      "recheck_fail": "仍未找到可用的 bash——请稍候再试（内置终端仍在准备），或在设置里指定 bash 路径"
+      "recheck_fail": "仍未找到可用的 bash——可以再点一次重新检测，或在设置里指定 bash 路径"
     }
   },
   "window_controls": {

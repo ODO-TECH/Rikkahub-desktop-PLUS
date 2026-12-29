@@ -16,10 +16,12 @@ import {
   Heart,
   ImagePlus,
   Info,
+  ListChecks,
   Mic,
-  Network,
-  Palette,
-  Settings,
+  Plug,
+  Server,
+  SlidersHorizontal,
+  User,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -29,113 +31,119 @@ export interface SettingsSubItem {
   readonly labelKey: string;
 }
 
+/** 侧栏分组标题。顺序即显示顺序,group id 与 SETTINGS_NAV 项的 group 字段对应。 */
+export const SETTINGS_NAV_GROUPS = [
+  { id: "general", labelKey: "settings:nav.group.general" },
+  { id: "services", labelKey: "settings:nav.group.services" },
+  { id: "extensions", labelKey: "settings:nav.group.extensions" },
+  { id: "data", labelKey: "settings:nav.group.data" },
+  { id: "experiments", labelKey: "settings:nav.group.experiments" },
+  { id: "about", labelKey: "settings:nav.group.about" },
+] as const;
+
+export type SettingsNavGroupId = (typeof SETTINGS_NAV_GROUPS)[number]["id"];
+
 export interface SettingsNavItem {
   /** 一级 id:英文短横线小写。进 URL 参数(?section=)、搜索索引;停留位置只记内存,不持久化。 */
   readonly id: string;
   readonly labelKey: string;
   readonly icon: LucideIcon;
+  /** 所属分组(见 SETTINGS_NAV_GROUPS);同组连续排列,侧栏在组首渲染分组标题。 */
+  readonly group: SettingsNavGroupId;
   /** 无二级则**省略**(不要给空数组):二级标签栏只在有 children 时渲染,语义单一。 */
   readonly children?: readonly SettingsSubItem[];
 }
 
 export const SETTINGS_NAV = [
+  // ─── 通用设置 ───
   {
-    id: "general",
-    labelKey: "settings:nav.general",
-    icon: Settings,
+    id: "preferences",
+    labelKey: "settings:nav.preferences",
+    icon: SlidersHorizontal,
+    group: "general",
     children: [
-      { id: "profile", labelKey: "settings:subnav.general.profile" },
-      { id: "app", labelKey: "settings:subnav.general.app" },
+      { id: "theme", labelKey: "settings:subnav.preferences.theme" },
+      { id: "general", labelKey: "settings:subnav.preferences.general" },
+      { id: "interface", labelKey: "settings:subnav.preferences.interface" },
+      { id: "network", labelKey: "settings:subnav.preferences.network" },
     ],
   },
-  { id: "agent", labelKey: "settings:nav.agent", icon: Bot },
-  { id: "assistants", labelKey: "settings:nav.assistants", icon: Bot },
+  { id: "profile", labelKey: "settings:nav.profile", icon: User, group: "general" },
+  { id: "assistants", labelKey: "settings:nav.assistants", icon: Bot, group: "general" },
+  { id: "memory", labelKey: "settings:nav.memory", icon: Brain, group: "general" },
+  { id: "agent", labelKey: "settings:nav.agent", icon: Bot, group: "general" },
+
+  // ─── 模型与服务 ───
   {
     id: "models",
     labelKey: "settings:nav.models",
     icon: Boxes,
+    group: "services",
     children: [
-      { id: "providers", labelKey: "settings:subnav.models.providers" },
-      { id: "scenes", labelKey: "settings:subnav.models.scenes" },
-      { id: "scene-settings", labelKey: "settings:subnav.models.scene_settings" },
+      { id: "model", labelKey: "settings:subnav.models.model" },
+      { id: "prompt", labelKey: "settings:subnav.models.prompt" },
+    ],
+  },
+  { id: "providers", labelKey: "settings:nav.providers", icon: Server, group: "services" },
+  { id: "network", labelKey: "settings:nav.network_search", icon: Globe, group: "services" },
+  {
+    id: "speech",
+    labelKey: "settings:nav.speech",
+    icon: Mic,
+    group: "services",
+    children: [
+      { id: "tts", labelKey: "settings:subnav.speech.tts" },
+      { id: "asr", labelKey: "settings:subnav.speech.asr" },
     ],
   },
   {
     id: "media",
     labelKey: "settings:nav.media",
     icon: ImagePlus,
+    group: "services",
     children: [
       { id: "providers", labelKey: "settings:subnav.media.providers" },
       { id: "storage", labelKey: "settings:subnav.media.storage" },
     ],
   },
-  // 搜索服务单独成页;代理与 Web 服务归到「网络」一级页(见下方 connectivity)。
-  { id: "network", labelKey: "settings:nav.network_search", icon: Globe },
+  { id: "im", labelKey: "settings:nav.im", icon: Plug, group: "services" },
+
+  // ─── 扩展管理 ───
   {
     id: "extensions",
     labelKey: "settings:nav.extensions",
     icon: Blocks,
+    group: "extensions",
     children: [
-      { id: "mcp", labelKey: "settings:subnav.extensions.mcp" },
-      { id: "skills", labelKey: "settings:subnav.extensions.skills" },
-      { id: "injection", labelKey: "settings:subnav.extensions.injection" },
       { id: "quick", labelKey: "settings:subnav.extensions.quick" },
+      { id: "injection", labelKey: "settings:subnav.extensions.injection" },
+      { id: "skills", labelKey: "settings:subnav.extensions.skills" },
+      { id: "mcp", labelKey: "settings:subnav.extensions.mcp" },
       { id: "ssh", labelKey: "settings:subnav.extensions.ssh" },
     ],
   },
-  {
-    id: "personalization",
-    labelKey: "settings:nav.personalization",
-    icon: Palette,
-    children: [
-      { id: "appearance", labelKey: "settings:subnav.personalization.appearance" },
-      { id: "shortcuts", labelKey: "settings:subnav.personalization.shortcuts" },
-    ],
-  },
-  {
-    id: "speech",
-    labelKey: "settings:nav.speech",
-    icon: Mic,
-    children: [
-      { id: "tts", labelKey: "settings:subnav.speech.tts" },
-      { id: "asr", labelKey: "settings:subnav.speech.asr" },
-    ],
-  },
-  { id: "memory", labelKey: "settings:nav.memory", icon: Brain },
-  // Web 服务搬到「网络」后,数据管理只剩备份与恢复一页。
-  { id: "data", labelKey: "settings:nav.data", icon: Database },
-  {
-    id: "connectivity",
-    labelKey: "settings:nav.network",
-    icon: Network,
-    children: [
-      { id: "proxy", labelKey: "settings:subnav.connectivity.proxy" },
-      { id: "server", labelKey: "settings:subnav.connectivity.server" },
-      { id: "im", labelKey: "settings:subnav.connectivity.im" },
-    ],
-  },
-  // 实验功能单独成页:默认关闭、可能消耗模型费用、涉及不可逆的遗忘语义,
-  // 不与稳定的「记忆」设置混在同一页。放在「网络」与「统计日志」之间(系统类设置区)。
+
+  // ─── 数据设置 ───
+  { id: "data", labelKey: "settings:nav.data", icon: Database, group: "data" },
+  { id: "webserver", labelKey: "settings:nav.webserver", icon: Server, group: "data" },
+
+  // ─── 实验功能 ───
   {
     id: "experiments",
     labelKey: "settings:nav.experiments",
     icon: FlaskConical,
+    group: "experiments",
     children: [
       { id: "memory", labelKey: "settings:subnav.experiments.memory" },
       { id: "mood", labelKey: "settings:subnav.experiments.mood" },
     ],
   },
-  {
-    id: "stats",
-    labelKey: "settings:nav.stats",
-    icon: ChartNoAxesColumn,
-    children: [
-      { id: "usage", labelKey: "settings:subnav.stats.usage" },
-      { id: "logs", labelKey: "settings:subnav.stats.logs" },
-    ],
-  },
-  { id: "donate", labelKey: "settings:nav.donate", icon: Heart },
-  { id: "about", labelKey: "settings:nav.about", icon: Info },
+
+  // ─── 关于 ───
+  { id: "about", labelKey: "settings:nav.about", icon: Info, group: "about" },
+  { id: "usage", labelKey: "settings:nav.usage", icon: ChartNoAxesColumn, group: "about" },
+  { id: "logs", labelKey: "settings:nav.logs", icon: ListChecks, group: "about" },
+  { id: "donate", labelKey: "settings:nav.donate", icon: Heart, group: "about" },
 ] as const satisfies readonly SettingsNavItem[];
 
 type NavEntry = (typeof SETTINGS_NAV)[number];
@@ -183,6 +191,11 @@ export function settingsSubItems(section: SettingsTabId): readonly SettingsSubIt
   return "children" in item ? item.children : [];
 }
 
+/** 分组标题的 i18n key;未知 group 回落到原字符串(防御,表里由 satisfies 锁住)。 */
+export function settingsNavGroupLabelKey(group: string): string {
+  return SETTINGS_NAV_GROUPS.find((item) => item.id === group)?.labelKey ?? group;
+}
+
 /** 候选二级属于该一级则用之,否则落到第一个二级;无二级恒为 null。 */
 export function resolveSettingsSub(
   section: SettingsTabId,
@@ -199,14 +212,18 @@ export function settingsPageKey(section: SettingsTabId, sub: string | null): Set
 }
 
 /**
- * 旧版一级 id → 新位置。老用户收藏的网页版链接、外部文档里的 ?section= 仍能落到正确页。
- * 旧 `models`(场景模型)与新一级同名,按新语义处理;站内链接一律写显式 sub,不依赖本表。
+ * 2026-12-29 设置菜单层级重构后的旧位置 → 新位置。
+ * 旧版一级 id → 新位置(旧一级已不在表里时的兜底)。
  */
 const LEGACY_SECTIONS: Record<string, SettingsLocation> = {
-  providers: { section: "models", sub: "providers" },
+  general: { section: "profile", sub: null },
+  personalization: { section: "preferences", sub: "interface" },
+  connectivity: { section: "preferences", sub: "network" },
+  stats: { section: "usage", sub: null },
+  providers: { section: "providers", sub: null },
   search: { section: "network", sub: null },
-  proxy: { section: "connectivity", sub: "proxy" },
-  logs: { section: "stats", sub: "logs" },
+  proxy: { section: "preferences", sub: "network" },
+  logs: { section: "logs", sub: null },
 };
 
 /** 旧 `mcp` 分区靠 tab 参数选编辑器;拆页后 tab 决定落到哪个二级(模式注入/世界书同在提示词注入页)。 */
@@ -218,18 +235,35 @@ const LEGACY_MCP_TABS: Record<string, string> = {
   lorebook: "injection",
 };
 
-/** 二级页搬家后的旧 `一级/二级` → 新位置。2026-10-21:
- *  - 「网络」拆成「网络搜索」+ 新「网络」;代理与 Web 服务(原数据管理 › Web 服务)归入新网络。
- *  - 旧「网络 › 端口与请求」链接继续落到 Web 服务。 */
+/**
+ * 旧 `一级/二级`(或旧一级) → 新位置。2026-12-29 设置菜单层级重构:
+ *  - 「通用 › 应用」拆成 偏好设置 › 常规(长文本/托盘/快捷键) 与 偏好设置 › 界面(显示/字体);
+ *  - 「个性化 › 外观/快捷键」并入偏好设置;「网络」(代理)并入偏好设置 › 网络;
+ *  - 「模型 › 供应商」升为一级「提供商」;「模型 › 场景模型/场景模型设置」改为
+ *    「默认模型和提示词 › 模型/提示词」;
+ *  - 「网络」(Web 服务)与「外部接入」拆成一级「Web 服务器」「外部接入」;
+ *  - 「统计日志」拆成一级「统计」「请求日志」。
+ */
 const LEGACY_PAGES: Record<string, SettingsLocation> = {
-  "network/port": { section: "connectivity", sub: "server" },
-  "network/proxy": { section: "connectivity", sub: "proxy" },
-  "data/server": { section: "connectivity", sub: "server" },
+  "general/profile": { section: "profile", sub: null },
+  "general/app": { section: "preferences", sub: "interface" },
+  "personalization/appearance": { section: "preferences", sub: "interface" },
+  "personalization/shortcuts": { section: "preferences", sub: "general" },
+  "connectivity/proxy": { section: "preferences", sub: "network" },
+  "connectivity/server": { section: "webserver", sub: null },
+  "connectivity/im": { section: "im", sub: null },
+  "models/providers": { section: "providers", sub: null },
+  "models/scenes": { section: "models", sub: "model" },
+  "models/scene-settings": { section: "models", sub: "prompt" },
+  "network/port": { section: "webserver", sub: null },
+  "network/proxy": { section: "preferences", sub: "network" },
+  "data/server": { section: "webserver", sub: null },
   "data/backup": { section: "data", sub: null },
-  // 2026-11-01:实验区这一页对外改名 AgentBot(自主循环只是其中一部分),旧二级 id 继续可达。
-  "experiments/agent-loop": { section: "experiments", sub: "agent-bot" },
-  // 2026-11-23:工作区工具整页并入 Agent,旧的「拓展 › 工作区工具」深链落到 Agent。
+  "experiments/agent-loop": { section: "agent", sub: null },
+  "experiments/agent-bot": { section: "agent", sub: null },
   "extensions/workspace": { section: "agent", sub: null },
+  "stats/usage": { section: "usage", sub: null },
+  "stats/logs": { section: "logs", sub: null },
 };
 
 /**
@@ -241,9 +275,10 @@ export function resolveSettingsLocation(search: string): SettingsLocation | null
   const section = params.get("section");
   if (!section) return null;
   const sub = params.get("sub");
+  // 旧 `一级/二级` 优先于新表判断:新旧同名一级(models/network)的旧二级仍要搬到新位置。
+  const moved = sub ? LEGACY_PAGES[`${section}/${sub}`] : undefined;
+  if (moved) return moved;
   if (isSettingsTabId(section)) {
-    const moved = sub ? LEGACY_PAGES[`${section}/${sub}`] : undefined;
-    if (moved) return moved;
     const valid = settingsSubItems(section).some((item) => item.id === sub);
     return { section, sub: valid ? sub : null };
   }

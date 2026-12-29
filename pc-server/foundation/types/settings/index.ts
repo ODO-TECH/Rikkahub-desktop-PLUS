@@ -22,6 +22,7 @@ import type { StorageConfig } from "./storage-config";
 import type { SubagentConfig } from "./subagent-config";
 import type { ToolConfig } from "./tool-config";
 import type { VoiceConfig } from "./voice-config";
+import type { WorkspaceAuditConfig } from "./workspace-audit-config";
 import type { WorkspaceToolsConfig } from "./workspace-tools-config";
 
 /** 聚合 Settings 接口。state.json 的序列化格式由它保证，新增/拆分 slice 时不可删除或重命名字段。 */
@@ -60,6 +61,8 @@ export interface Settings
   resultClip: ResultClipConfig;
   /** PC-only：程序化工具面(PTC,run_code 硬沙箱)。默认开启，导出安卓备份时剥离。 */
   ptc: PtcConfig;
+  /** PC-only:用户审核规则文本 + fast-allow 开关(S4)。默认空规则,导出安卓备份时剥离。 */
+  workspaceAudit: WorkspaceAuditConfig;
 }
 
 export type * from "./agent-loop-config";

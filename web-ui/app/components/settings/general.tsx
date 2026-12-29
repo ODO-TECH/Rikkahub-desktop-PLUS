@@ -1,5 +1,5 @@
-// components/settings/general.tsx — 通用(个人资料 / 应用)与个性化(外观 / 快捷键)四页。
-// 四页共用 displaySetting,全部经 lib/settings-patch 只提交自己改动的字段。
+// components/settings/general.tsx — 偏好设置 › 界面(对话显示 + 字体字号)与个人资料。
+// 长文本/托盘/快捷键已拆到 preferences-general.tsx;主题在 theme.tsx。全部经 lib/settings-patch 只提交改动字段。
 
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -7,12 +7,9 @@ import { toast } from "sonner";
 import { AvatarCropper } from "~/components/avatar-cropper";
 import { FontPickerPair } from "~/components/font-picker";
 import { CHAT_CJK_OVERRIDE_FAMILY, UI_CJK_OVERRIDE_FAMILY } from "~/lib/font-chain";
-import { KeybindingSettings } from "~/components/keybinding-settings";
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
 import { Slider } from "~/components/ui/slider";
 import { patchDisplay, saveDisplayPatch } from "~/lib/settings-patch";
-import { normalizeLongTextThreshold } from "~/lib/long-text-paste";
 import type { AssistantAvatar, Settings } from "~/types";
 import {
   InlineEditText,
@@ -23,7 +20,6 @@ import {
   SettingsSwitchRow,
   textValue,
 } from "~/components/settings/shared";
-import { isTauriEnvironment } from "~/lib/system-info";
 import { extractErrorMessage } from "~/lib/error";
 
 interface PageProps {
@@ -95,52 +91,19 @@ export function ProfileSection({ settings }: PageProps) {
   );
 }
 
-/** 通用 › 应用:只放**应用自身**的偏好——对话区显示、长文本粘贴、应用窗口(仅桌面壳)。
- *  子智能体 / 受限沙盒 / 终端路径不在这里:它们描述的是 Agent 调工具时的运行环境,
- *  2026-12-01 起归「Agent」页(components/settings/tool-runtime.tsx)。 */
-export function AppSection({ settings }: PageProps) {
+/** 偏好设置 › 界面:对话区显示开关 + 字体与字号。 */
+export function InterfaceSection({ settings }: PageProps) {
   const { t } = useTranslation();
-  const longTextThresholdId = React.useId();
   const display = settings.displaySetting;
 
-  // 长文本粘贴转 txt:PC 独立字段(见 defaults.ts 注释),默认开、阈值 5000。
-  const longTextEnabled = display.pcPasteLongTextAsFile !== false;
-  const longTextThreshold = normalizeLongTextThreshold(display.pcPasteLongTextThreshold);
-  const [thresholdText, setThresholdText] = React.useState(String(longTextThreshold));
+  // 界面字号滑块的本地镜像值。受控 Slider 的 value 若等 POST→SSE 往返才更新,松手时 thumb 会
+  // 被旧 value 弹回(用户体验为"拖过去又弹回来")。改用:onValueChange 只动本地(立即跟随),
+  // onValueCommit(松手)才提交后端。display 变化时(重置按钮 / SSE 推送 / Ctrl+滚轮)同步回本地。
+  const uiFontSizeValue = display.uiFontSize ?? 1;
+  const [uiFontSlider, setUiFontSlider] = React.useState(uiFontSizeValue);
   React.useEffect(() => {
-    setThresholdText(String(longTextThreshold));
-  }, [longTextThreshold]);
-  const commitLongTextThreshold = () => {
-    const next = normalizeLongTextThreshold(thresholdText);
-    setThresholdText(String(next));
-    if (next !== longTextThreshold) patchDisplay({ pcPasteLongTextThreshold: next });
-  };
-
-  // --- 关闭时最小化到托盘 —— 仅桌面壳渲染 ---
-  // 该设置存在 Rust 侧的 user-config.json(跟数据目录同处),不走后端 API/SSE,
-  // 因为窗口关闭的瞬间需要 Rust 直接读到它,而不是等前端回传。
-  // 是否桌面壳同步可知,首帧即决定板块在不在;开关真值异步读,读到之前禁用、不显示勾选态
-  // (否则关过托盘的用户会先看到 ON 再跳 OFF)。
-  const tauri = isTauriEnvironment();
-  const [minimizeToTray, setMinimizeToTray] = React.useState<boolean | null>(null);
-  React.useEffect(() => {
-    if (!tauri) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        const value = await invoke<boolean>("get_minimize_to_tray");
-        if (!cancelled) setMinimizeToTray(value);
-      } catch (err) {
-        console.warn("[tray] get_minimize_to_tray failed", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [tauri]);
-
-  // --- 终端(Bash)路径 / 子智能体 / 沙盒:已归 Agent 页,见 settings/tool-runtime.tsx ---
+    setUiFontSlider(uiFontSizeValue);
+  }, [uiFontSizeValue]);
 
   return (
     <SettingsStack>
@@ -164,99 +127,6 @@ export function AppSection({ settings }: PageProps) {
         </SettingsRows>
       </SettingsGroup>
 
-      <SettingsGroup
-        title={t("settings:general.long_text_title")}
-        description={t("settings:general.long_text_desc")}
-        fields
-      >
-        <SettingsSwitchRow
-          label={t("settings:general.long_text_as_file")}
-          description={t("settings:general.long_text_as_file_hint")}
-          checked={longTextEnabled}
-          onCheckedChange={(checked) => patchDisplay({ pcPasteLongTextAsFile: checked })}
-        />
-        <SettingsField
-          label={t("settings:general.long_text_threshold")}
-          hint={t("settings:general.long_text_threshold_hint")}
-          htmlFor={longTextThresholdId}
-        >
-          <div className="flex items-center gap-2">
-            <Input
-              id={longTextThresholdId}
-              type="number"
-              inputMode="numeric"
-              min={500}
-              max={50000}
-              step={500}
-              value={thresholdText}
-              disabled={!longTextEnabled}
-              className="w-40 tabular-nums"
-              onChange={(event) => setThresholdText(event.target.value)}
-              onBlur={commitLongTextThreshold}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commitLongTextThreshold();
-                } else if (event.key === "Escape") {
-                  setThresholdText(String(longTextThreshold));
-                }
-              }}
-            />
-            <span className="text-xs text-[var(--ds-text-secondary)]">
-              {t("settings:general.long_text_threshold_unit")}
-            </span>
-          </div>
-        </SettingsField>
-      </SettingsGroup>
-
-      {tauri && (
-        <SettingsGroup
-          title={t("settings:general.tray_title")}
-          description={t("settings:general.tray_desc")}
-        >
-          <SettingsRows>
-            <SettingsSwitchRow
-              label={t("settings:general.minimize_to_tray")}
-              description={t("settings:general.minimize_to_tray_hint")}
-              checked={minimizeToTray === true}
-              disabled={minimizeToTray === null}
-              onCheckedChange={async (checked) => {
-                // 乐观更新:先改 UI,失败回滚。invoke 走 Tauri command 写 user-config.json。
-                const prev = minimizeToTray;
-                setMinimizeToTray(checked);
-                try {
-                  const { invoke } = await import("@tauri-apps/api/core");
-                  await invoke("set_minimize_to_tray", { enabled: checked });
-                } catch (err) {
-                  setMinimizeToTray(prev);
-                  toast.error(t("settings:common.save_failed"));
-                  console.warn("[tray] set_minimize_to_tray failed", err);
-                }
-              }}
-            />
-          </SettingsRows>
-        </SettingsGroup>
-      )}
-    </SettingsStack>
-  );
-}
-
-/** 个性化 › 外观:字体与字号。 */
-export function AppearanceSection({ settings }: PageProps) {
-  const { t } = useTranslation();
-  const display = settings.displaySetting;
-
-  // 界面字号滑块的本地镜像值。受控 Slider 的 value 若等 POST→SSE 往返才更新,松手时 thumb 会
-  // 被旧 value 弹回(用户体验为"拖过去又弹回来")。改用:onValueChange 只动本地(立即跟随),
-  // onValueCommit(松手)才提交后端。display 变化时(重置按钮 / SSE 推送 / Ctrl+滚轮)同步回本地。
-  const uiFontSizeValue = display.uiFontSize ?? 1;
-  const [uiFontSlider, setUiFontSlider] = React.useState(uiFontSizeValue);
-  React.useEffect(() => {
-    setUiFontSlider(uiFontSizeValue);
-  }, [uiFontSizeValue]);
-
-  return (
-    <SettingsStack>
       <SettingsGroup title={t("settings:general.font_title")} fields>
         <div className="grid gap-5 md:grid-cols-2">
           <FontPickerPair
@@ -326,22 +196,5 @@ export function AppearanceSection({ settings }: PageProps) {
         </SettingsField>
       </SettingsGroup>
     </SettingsStack>
-  );
-}
-
-/** 个性化 › 快捷键:Enter 发送 + 快捷键表。 */
-export function ShortcutsSection({ settings }: PageProps) {
-  const { t } = useTranslation();
-  return (
-    <KeybindingSettings
-      leading={
-        <SettingsSwitchRow
-          label={t("settings:general.opt.send_on_enter")}
-          description={t("settings:hotkeys.send_on_enter_desc")}
-          checked={settings.displaySetting.sendOnEnter !== false}
-          onCheckedChange={(checked) => patchDisplay({ sendOnEnter: checked })}
-        />
-      }
-    />
   );
 }

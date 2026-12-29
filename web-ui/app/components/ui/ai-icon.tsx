@@ -1,13 +1,26 @@
 import * as React from "react";
 
+import {
+  type AIIconRole,
+  iconForName,
+  isMonochromeBrandIcon,
+  isSquareFullBleedBrandIcon,
+} from "@server/assets/icon-rules";
+
 import { cn } from "~/lib/utils";
+import { appendWebAuthQuery } from "~/services/api";
+import type { ProviderIcon } from "~/types";
+import { isHttpIconUrl, providerIconSrc } from "./ai-icon-url";
 
 export interface AIIconProps {
   name: string;
+  role?: AIIconRole;
   size?: number;
   loading?: boolean;
   className?: string;
   imageClassName?: string;
+  /** 显式图标覆盖（内置图标库文件或本地 favicon 缓存）。缺省走名称匹配。 */
+  icon?: ProviderIcon | null;
 }
 
 function toFallbackText(name: string): string {
@@ -21,16 +34,31 @@ function toFallbackText(name: string): string {
 
 export function AIIcon({
   name,
+  role = "model",
   size = 24,
   loading = false,
   className,
   imageClassName,
+  icon,
 }: AIIconProps) {
   const normalizedName = name.trim() || "auto";
   const fallbackText = toFallbackText(normalizedName);
+  const explicitBuiltin = icon?.kind === "builtin" ? icon.name : null;
+  const explicitCached = icon?.kind === "cached" ? icon.id : null;
+  const explicitUrl = icon?.kind === "url" && isHttpIconUrl(icon.url) ? icon.url : null;
+  const matchedIcon = React.useMemo(
+    () => explicitBuiltin ?? iconForName(normalizedName),
+    [explicitBuiltin, normalizedName],
+  );
+  const hasPresetBrandIcon =
+    matchedIcon !== null || explicitCached !== null || explicitUrl !== null;
+  const isMonochrome = isMonochromeBrandIcon(matchedIcon);
+  const isSquareFullBleed =
+    isSquareFullBleedBrandIcon(matchedIcon) || explicitCached !== null || explicitUrl !== null;
   const src = React.useMemo(
-    () => `/api/ai-icon?name=${encodeURIComponent(normalizedName)}&v=3`,
-    [normalizedName],
+    () =>
+      explicitUrl ?? appendWebAuthQuery(providerIconSrc(normalizedName, role, icon)),
+    [normalizedName, role, icon, explicitUrl],
   );
   const [loadFailed, setLoadFailed] = React.useState(false);
 
@@ -38,10 +66,17 @@ export function AIIcon({
     setLoadFailed(false);
   }, [src]);
 
+  const useFallbackText = !hasPresetBrandIcon || loadFailed;
+
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-ai-icon-bg",
+        "inline-flex shrink-0 items-center justify-center overflow-hidden",
+        useFallbackText
+          ? "rounded-full bg-ai-icon-bg"
+          : isSquareFullBleed
+            ? "rounded-[22%]"
+            : "rounded-none",
         loading && "animate-pulse",
         className,
       )}
@@ -49,13 +84,18 @@ export function AIIcon({
       aria-label={normalizedName}
       title={normalizedName}
     >
-      {loadFailed ? (
+      {useFallbackText ? (
         <span className="text-micro font-medium text-muted-foreground">{fallbackText}</span>
       ) : (
         <img
           src={src}
           alt={normalizedName}
-          className={cn("h-[72%] w-[72%] object-contain", imageClassName)}
+          data-monochrome-brand={isMonochrome ? "true" : undefined}
+          className={cn(
+            "h-[92%] w-[92%] object-contain",
+            isMonochrome && "dark:invert dark:opacity-90",
+            imageClassName,
+          )}
           loading="lazy"
           decoding="async"
           onError={() => {

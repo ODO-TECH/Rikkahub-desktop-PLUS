@@ -54,12 +54,20 @@ export interface ProviderOAuth {
   signedInAt: number;
 }
 
+/** 供应商图标:可选、向后兼容。缺省 = 沿用 name 名称匹配规则与角色兜底。 */
+export type ProviderIcon =
+  | { kind: "builtin"; name: string }
+  | { kind: "cached"; id: string; source: "favicon" }
+  | { kind: "url"; url: string };
+
 export interface Provider {
   type: "openai" | "google" | "claude";
   id: string;
   enabled: boolean;
   name: string;
   builtIn: boolean;
+  /** 显式图标覆盖:builtin 指向本地图标库文件,cached 指向 dataDir 下 favicon 缓存。 */
+  icon?: ProviderIcon;
   shortDescription: string;
   description: string;
   apiKey: string;

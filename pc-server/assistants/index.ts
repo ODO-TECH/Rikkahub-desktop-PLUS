@@ -17,11 +17,14 @@ import {
 import { osType } from "../foundation/platform";
 import { DEFAULT_ASSISTANT_ID } from "../conversations";
 
+export const DEFAULT_ASSISTANT_NAME = "Agent";
+export const SECOND_DEFAULT_ASSISTANT_ID = "3d47790c-c415-4b90-9388-751128adb0a0";
+
 export function defaultAssistant(): Assistant {
   return {
     id: DEFAULT_ASSISTANT_ID,
     chatModelId: null,
-    name: "",
+    name: DEFAULT_ASSISTANT_NAME,
     avatar: { type: "dummy" },
     useAssistantAvatar: false,
     tags: [],

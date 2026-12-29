@@ -5,6 +5,7 @@ import enSettings from "~/locales/en-US/settings.json";
 import zhSettings from "~/locales/zh-CN/settings.json";
 import {
   SETTINGS_NAV,
+  SETTINGS_NAV_GROUPS,
   resolveSettingsLocation,
   resolveSettingsSub,
   settingsPageKey,
@@ -34,9 +35,9 @@ describe("页键", () => {
   });
 
   test("settingsPageKey 补全缺省或非法的二级", () => {
-    expect(settingsPageKey("connectivity", "server")).toBe("connectivity/server");
-    expect(settingsPageKey("connectivity", null)).toBe("connectivity/proxy");
-    expect(settingsPageKey("connectivity", "tts")).toBe("connectivity/proxy");
+    expect(settingsPageKey("preferences", "theme")).toBe("preferences/theme");
+    expect(settingsPageKey("preferences", null)).toBe("preferences/theme");
+    expect(settingsPageKey("preferences", "tts")).toBe("preferences/theme");
     expect(settingsPageKey("network", "search")).toBe("network");
     expect(settingsPageKey("memory", "anything")).toBe("memory");
   });
@@ -53,8 +54,8 @@ describe("resolveSettingsSub", () => {
 
 describe("resolveSettingsLocation", () => {
   test("新格式原样解析;sub 不属于该一级时置 null", () => {
-    expect(resolveSettingsLocation("?section=connectivity&sub=server")).toEqual({ section: "connectivity", sub: "server" });
-    expect(resolveSettingsLocation("?section=connectivity&sub=asr")).toEqual({ section: "connectivity", sub: null });
+    expect(resolveSettingsLocation("?section=preferences&sub=theme")).toEqual({ section: "preferences", sub: "theme" });
+    expect(resolveSettingsLocation("?section=preferences&sub=asr")).toEqual({ section: "preferences", sub: null });
     expect(resolveSettingsLocation("?section=memory")).toEqual({ section: "memory", sub: null });
   });
 
@@ -65,19 +66,29 @@ describe("resolveSettingsLocation", () => {
   });
 
   test("旧 id 映射到新位置", () => {
-    expect(resolveSettingsLocation("?section=providers&providerId=p")).toEqual({ section: "models", sub: "providers" });
+    expect(resolveSettingsLocation("?section=providers&providerId=p")).toEqual({ section: "providers", sub: null });
     expect(resolveSettingsLocation("?section=search")).toEqual({ section: "network", sub: null });
-    expect(resolveSettingsLocation("?section=proxy")).toEqual({ section: "connectivity", sub: "proxy" });
-    expect(resolveSettingsLocation("?section=logs")).toEqual({ section: "stats", sub: "logs" });
-    // 旧 models(场景模型)与新一级同名,按新语义:交给记忆/默认二级。
+    expect(resolveSettingsLocation("?section=proxy")).toEqual({ section: "preferences", sub: "network" });
+    expect(resolveSettingsLocation("?section=logs")).toEqual({ section: "logs", sub: null });
     expect(resolveSettingsLocation("?section=models")).toEqual({ section: "models", sub: null });
-    expect(resolveSettingsLocation("?section=stats")).toEqual({ section: "stats", sub: null });
-    // 代理与 Web 服务整页搬进新「网络」;旧「网络 › 端口与请求」链接跟到 Web 服务。
-    expect(resolveSettingsLocation("?section=network&sub=port")).toEqual({ section: "connectivity", sub: "server" });
-    expect(resolveSettingsLocation("?section=data&sub=server")).toEqual({ section: "connectivity", sub: "server" });
+    expect(resolveSettingsLocation("?section=stats")).toEqual({ section: "usage", sub: null });
+    expect(resolveSettingsLocation("?section=network&sub=port")).toEqual({ section: "webserver", sub: null });
+    expect(resolveSettingsLocation("?section=data&sub=server")).toEqual({ section: "webserver", sub: null });
     expect(resolveSettingsLocation("?section=data&sub=backup")).toEqual({ section: "data", sub: null });
-    // 新版「网络」已无二级:旧 ?section=network&sub=search 落到网络搜索页本身。
     expect(resolveSettingsLocation("?section=network&sub=search")).toEqual({ section: "network", sub: null });
+    // 旧分级页键 → 新页键
+    expect(resolveSettingsLocation("?section=general&sub=profile")).toEqual({ section: "profile", sub: null });
+    expect(resolveSettingsLocation("?section=general&sub=app")).toEqual({ section: "preferences", sub: "interface" });
+    expect(resolveSettingsLocation("?section=personalization&sub=appearance")).toEqual({ section: "preferences", sub: "interface" });
+    expect(resolveSettingsLocation("?section=personalization&sub=shortcuts")).toEqual({ section: "preferences", sub: "general" });
+    expect(resolveSettingsLocation("?section=connectivity&sub=proxy")).toEqual({ section: "preferences", sub: "network" });
+    expect(resolveSettingsLocation("?section=connectivity&sub=server")).toEqual({ section: "webserver", sub: null });
+    expect(resolveSettingsLocation("?section=connectivity&sub=im")).toEqual({ section: "im", sub: null });
+    expect(resolveSettingsLocation("?section=models&sub=providers")).toEqual({ section: "providers", sub: null });
+    expect(resolveSettingsLocation("?section=models&sub=scenes")).toEqual({ section: "models", sub: "model" });
+    expect(resolveSettingsLocation("?section=models&sub=scene-settings")).toEqual({ section: "models", sub: "prompt" });
+    expect(resolveSettingsLocation("?section=stats&sub=usage")).toEqual({ section: "usage", sub: null });
+    expect(resolveSettingsLocation("?section=stats&sub=logs")).toEqual({ section: "logs", sub: null });
   });
 
   test("旧 mcp 分区按 tab 落到拓展的二级", () => {
@@ -98,10 +109,13 @@ describe("导航文案", () => {
       .split(".")
       .reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], bundle);
 
-  const labelKeys = SETTINGS_NAV.flatMap((item) => [
-    item.labelKey,
-    ...settingsSubItems(item.id).map((sub) => sub.labelKey),
-  ]);
+  const labelKeys = [
+    ...SETTINGS_NAV_GROUPS.map((group) => group.labelKey),
+    ...SETTINGS_NAV.flatMap((item) => [
+      item.labelKey,
+      ...settingsSubItems(item.id).map((sub) => sub.labelKey),
+    ]),
+  ];
 
   for (const [locale, bundle] of [
     ["zh-CN", zhSettings],

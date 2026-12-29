@@ -98,6 +98,7 @@ import { ConversationFilesLauncherProvider } from "~/components/workbench/conver
 import { ContainerPlusMenu } from "~/components/workspace/container-plus-menu";
 import { ContainerTabBar } from "~/components/workspace/container-tab-bar";
 import { SidebarBrandRow } from "~/components/sidebar-brand";
+import { isTauriEnvironment } from "~/lib/system-info";
 import { WindowControlsBar, windowDragRegionProps } from "~/components/window-controls";
 import { ConversationTabStrip } from "~/components/workspace/conversation-tab-strip";
 import { EngineStatusBar } from "~/components/workspace/engine-status-bar";
@@ -521,6 +522,8 @@ function getQuickJumpPreview(
         : t("conversations.preview.tool_call");
     case "loading":
       return t("conversations.preview.thinking");
+    case "notice":
+      return truncatePreviewText(fallbackPart.title.trim().replace(/\s+/g, " "));
     case "text":
       return t("conversations.preview.empty_message");
   }
@@ -1693,7 +1696,6 @@ const ConversationTimeline = React.memo(
                     onSelectBranch={onSelectBranch}
                     onTranslate={onTranslate}
                     onTogglePin={onTogglePin}
-                    onCompress={onCompress}
                     onToolApproval={onToolApproval}
                     selecting={shareSelecting}
                     selected={shareSelectedIds.has(message.id)}
@@ -1772,7 +1774,7 @@ const ConversationTimeline = React.memo(
             {showJumpToBottom ? (
               <Button
                 aria-label={t("conversations.scroll_to_bottom", "滚动到底部")}
-                className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg dark:bg-background dark:hover:bg-muted"
+                className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-md transition-[translate,box-shadow,background-color] duration-(--ds-duration-base) hover:-translate-y-0.5 hover:shadow-lg dark:bg-background dark:hover:bg-muted"
                 onClick={() => {
                   // 距离超过 3 屏改瞬时:平滑滚动跨大段未测量条目会中途卡死(实测),
                   // 且长距离平滑动画本身也无导向价值
@@ -2801,7 +2803,7 @@ const ConversationPaneView = React.memo(function ConversationPaneView({
                 <div
                   key={zone}
                   className={cn(
-                    "pointer-events-none absolute inset-y-1 flex items-center justify-center rounded-xl transition-all duration-150",
+                    "pointer-events-none absolute inset-y-1 flex items-center justify-center rounded-xl transition-[background-color,box-shadow] duration-(--ds-duration-fast)",
                     zone === "left" && "left-1 w-1/4",
                     zone === "center" && "left-1/4 right-1/4",
                     zone === "right" && "right-1 w-1/4",
@@ -3438,17 +3440,19 @@ function ConversationsPageInner() {
           侧栏卡片自其下方(头像行)起。整带即窗口拖拽区,双击最大化行为不变。
           data-app-titlebar:窗口 chrome 的标记——设置模态遮罩从带下缘起算,模态打开时
           这条带豁免 body 级 pointer-events 锁(app.css),始终可拖可点。 */}
-      <div
-        data-app-titlebar=""
-        {...windowDragRegionProps()}
-        className="flex h-[var(--app-band-h)] shrink-0 select-none items-start"
-      >
-        {/* 三页同源坐标:品牌行左 16px/距顶 4px(= 设置/图像页的 px-4 pt-1),窗控
-            mt-1.5/mr-2 与两页逐字相同(距顶 6px/右 8px)——顶带只是换了宿主,Logo 与
-            [– □ ✕] 的位置高度不变。 */}
-        <SidebarBrandRow className="ml-4 mt-1" />
-        <WindowControlsBar className="ml-auto mt-1.5 mr-2" />
-      </div>
+      {isTauriEnvironment() ? (
+        <div
+          data-app-titlebar=""
+          {...windowDragRegionProps()}
+          className="flex h-[var(--app-band-h)] shrink-0 select-none items-start"
+        >
+          {/* 三页同源坐标:品牌行左 16px/距顶 4px(= 设置/图像页的 px-4 pt-1),窗控
+              mt-1.5/mr-2 与两页逐字相同(距顶 6px/右 8px)——顶带只是换了宿主,Logo 与
+              [– □ ✕] 的位置高度不变。 */}
+          <SidebarBrandRow className="ml-4 mt-1" />
+          <WindowControlsBar className="ml-auto mt-1.5 mr-2" />
+        </div>
+      ) : null}
       <SidebarProvider defaultOpen className="relative min-h-0 flex-1 overflow-hidden">
         <GlobalDropZone
           draftKey={focusedDraftKey}

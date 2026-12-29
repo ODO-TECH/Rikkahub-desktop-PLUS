@@ -2,9 +2,10 @@ import * as React from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clock3, Copy, Ellipsis, Gauge, GitFork, Languages, Pencil, Pin, PinOff, RefreshCw, Share2, Volume2, VolumeX, Trash2, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clock3, Copy, Ellipsis, GitFork, Languages, Pencil, Pin, PinOff, RefreshCw, Share2, Volume2, VolumeX, Trash2, Zap } from "lucide-react";
 import { useSettingsStore } from "~/stores";
-import type { AssistantProfile, MessageDto, MessageNodeDto, ProviderProfile, ProviderModel, TokenUsage, UIMessageAnnotation, UIMessagePart } from "~/types";
+import type { AssistantProfile, MessageDto, MessageNodeDto, NoticePart, ProviderProfile, ProviderModel, TokenUsage, UIMessageAnnotation, UIMessagePart } from "~/types";
+import { isNoticeOnly } from "~/types";
 
 import { copyTextToClipboard } from "~/lib/clipboard";
 import { openExternal } from "~/lib/external-link";
@@ -14,14 +15,13 @@ import { getAudioPlaybackKey, stopAudio, useAudioPlaybackKey } from "~/lib/globa
 import { ttsController, useIsTtsActiveForKey } from "~/lib/tts/tts-controller";
 import { prepareSpeechText } from "~/lib/tts/text-filter";
 import { Button } from "~/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
-import { CompressContextIcon } from "~/components/icons/compress-context-icon";
 import api from "~/services/api";
 import { useCurrentModel } from "~/hooks/use-current-model";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/components/ui/dropdown-menu";
 import { ChatMessageAnnotationsRow } from "./chat-message-annotations";
 import { ChatMessageAvatarRow } from "./chat-message-avatar-row";
 import { MessageParts } from "./message-part";
+import { NoticeCard } from "./parts/notice-part";
 import { ModelCallErrorCard } from "./model-call-error-card";
 import Markdown from "~/components/markdown/markdown";
 import { toast } from "sonner";
@@ -52,8 +52,6 @@ interface ChatMessageProps {
   onShare?: (messageId: string) => void;
   /** 钉住/取消钉住(阶段四):钉住的消息在上下文压缩时原样保留给模型。 */
   onTogglePin?: (messageId: string, pinned: boolean) => void | Promise<void>;
-  /** 打开手动压缩框:入口收在上下文预览弹层里(压缩的是整个会话,不是单条消息)。 */
-  onCompress?: () => void;
   selecting?: boolean;
   selected?: boolean;
   onToggleSelect?: (messageId: string) => void;
@@ -73,6 +71,7 @@ function hasRenderablePart(part: UIMessagePart): boolean {
       return part.reasoning.trim().length > 0;
     case "tool":
       return true;
+    case "notice":
     case "loading":
       return false;
   }
@@ -130,6 +129,7 @@ function formatPartForCopy(part: UIMessagePart, t: TFunction): string | null {
       // Tool calls (web search, calculator, etc.) are conversation machinery, not body
       // content. The model's answer that follows is what the user wants to copy.
       return null;
+    case "notice":
     case "loading":
       return null;
   }
@@ -284,21 +284,13 @@ interface NerdStatItem {
   label: string;
 }
 
-// Context window 占用单独返回(渲染时推到行尾右对齐),与 token / 速度 / 时长那组左对齐分开。
-// H6:改为结构化数据,由 ContextGauge 渲染成进度环 + 悬停详情卡(参考项目对位)。
-interface NerdStats {
-  items: NerdStatItem[];
-  context: { usedTokens: number; limitTokens: number | null } | null;
-}
-
 function getNerdStats(
   usage: TokenUsage,
   createdAt: string,
   finishedAt: string | null | undefined,
   t: TFunction,
-  liveContextLimit?: number | null,
   live = true,
-): NerdStats {
+): NerdStatItem[] {
   const items: NerdStatItem[] = [];
 
   items.push({
@@ -349,119 +341,7 @@ function getNerdStats(
     });
   }
 
-  // Context window 占用:分子 = 累积上下文 = promptTokens(本轮输入,含全部历史 + 系统提示)
-  // + completionTokens(本轮输出)。这是"这条消息之后,对话窗口里一共有多少 token"——下一轮
-  // 发送时 prompt 会包含的总量。单看 promptTokens 会漏掉刚生成的回复,显得偏小(例如 17 而非
-  // 771)。分母 = 模型最大上下文(来自 models.dev 目录,后端按 modelId 匹配);匹配不到则只显示
-  // 分子。分母优先用当前选中模型的 contextLimit(切模型即更新),loading / 查不到时回退到该消息
-  // 生成时的快照(usage.contextLimit),避免切换瞬间分母闪烁/消失。
-  const contextTokens = usage.promptTokens + usage.completionTokens;
-  let context: NerdStats["context"] = null;
-  if (contextTokens > 0) {
-    const liveValue = liveContextLimit != null && liveContextLimit > 0 ? liveContextLimit : null;
-    const snapValue = usage.contextLimit && usage.contextLimit > 0 ? usage.contextLimit : null;
-    context = { usedTokens: contextTokens, limitTokens: liveValue ?? snapValue };
-  }
-
-  return { items, context };
-}
-
-/** token 数简写:36k / 1M(参考项目悬停卡口径,整数位去掉 .0)。 */
-function formatTokenCount(value: number): string {
-  const trim = (s: string) => s.replace(/\.0$/, "");
-  if (value >= 1_000_000) return `${trim((value / 1_000_000).toFixed(1))}M`;
-  if (value >= 1000) return `${trim((value / 1000).toFixed(1))}k`;
-  return String(value);
-}
-
-/** 上下文占用进度环 + 点击弹层(占用量、进度条、手动压缩入口)。
-    手动压缩入口收在这里而不是输入框工具栏:压缩是"对上下文做的事",与上下文预览同处
-    才自解释;工具栏只留发送/附件一类高频动作。 */
-function ContextGauge({
-  usedTokens,
-  limitTokens,
-  onCompress,
-}: {
-  usedTokens: number;
-  limitTokens: number | null;
-  onCompress?: () => void;
-}) {
-  const { t } = useTranslation("message");
-  const hasLimit = limitTokens != null && limitTokens > 0;
-  const percent = hasLimit ? Math.min(100, (usedTokens / (limitTokens as number)) * 100) : 0;
-  const usedPct = Math.min(100, Math.max(percent > 0 ? 1 : 0, Math.round(percent)));
-  const radius = 5;
-  const circumference = 2 * Math.PI * radius;
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={t("chat_message.open_context_menu")}
-          className="inline-flex cursor-pointer items-center rounded-full px-1 text-muted-foreground/50 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
-        >
-          {hasLimit ? (
-            <svg className="size-3.5 shrink-0 -rotate-90" viewBox="0 0 14 14">
-              <circle cx="7" cy="7" r={radius} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
-              <circle
-                cx="7"
-                cy="7"
-                r={radius}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeDasharray={`${(circumference * percent) / 100} ${circumference}`}
-                strokeLinecap="round"
-              />
-            </svg>
-          ) : (
-            <span className="inline-flex items-center gap-1">
-              <Gauge className="size-3" />
-              <span>{formatTokenCount(usedTokens)}</span>
-            </span>
-          )}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-56 gap-0 p-3 text-xs" side="top">
-        <div className="font-medium text-[var(--ds-text-secondary)]">
-          {t("chat_message.context_window_title")}
-        </div>
-        {hasLimit ? (
-          <>
-            <div className="mt-1">
-              {t("chat_message.context_window_usage", { used: usedPct, left: 100 - usedPct })}
-            </div>
-            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--ds-text-secondary)]/20">
-              <div
-                className="h-full rounded-full bg-primary"
-                style={{ width: `${Math.max(percent > 0 ? 2 : 0, percent)}%` }}
-              />
-            </div>
-          </>
-        ) : null}
-        <div className="mt-1.5 text-[var(--ds-text-secondary)]">
-          {formatTokenCount(usedTokens)}
-          {hasLimit ? ` / ${formatTokenCount(limitTokens as number)}` : ""} tokens
-        </div>
-        {onCompress ? (
-          <div className="mt-2.5 border-t border-[var(--ds-text-secondary)]/20 pt-2">
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--ds-text-secondary)]/10"
-              onClick={onCompress}
-            >
-              <CompressContextIcon className="size-4" />
-              <span>{t("chat_message.compress_context")}</span>
-            </button>
-            <div className="mt-1 px-1.5 text-[10px] leading-snug text-[var(--ds-text-secondary)]">
-              {t("chat_message.compress_context_hint")}
-            </div>
-          </div>
-        ) : null}
-      </PopoverContent>
-    </Popover>
-  );
+  return items;
 }
 
 function parseToolOutputJson(text: string): unknown {
@@ -1017,32 +897,26 @@ const ChatMessageNerdLineRow = React.memo(
     message,
     alignRight,
     live = true,
-    onCompress,
   }: {
     message: MessageDto;
     alignRight: boolean;
     live?: boolean;
-    onCompress?: () => void;
   }) => {
     const { t } = useTranslation("message");
     const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
-    // 分母跟随当前选中模型:切模型时这条统计行的分母立即更新(产品意图是"当下决策依据",
-    // 而非"生成时的历史快照")。loading/查不到时 getNerdStats 内部回退到 usage.contextLimit。
-    const liveContextLimit = useCurrentContextLimit();
 
     if (!displaySetting?.showTokenUsage || !message.usage) {
       return null;
     }
 
-    const { items, context } = getNerdStats(
+    const items = getNerdStats(
       message.usage,
       message.createdAt,
       message.finishedAt,
       t,
-      liveContextLimit,
       live,
     );
-    if (items.length === 0 && !context) return null;
+    if (items.length === 0) return null;
 
     const renderStat = (item: { key: string; icon: React.ReactNode; label: string }) => (
       <div key={item.key} className="inline-flex items-center gap-1">
@@ -1051,35 +925,55 @@ const ChatMessageNerdLineRow = React.memo(
       </div>
     );
 
-    // 上下文占用单独推到行尾右对齐,与 token / 速度 / 时长那组左对齐分开 —— 更易扫读"还剩多少额度"。
-    // 无上下文项时(items 有但 context 为空)退化为单组,保持 alignRight 的左右贴边行为。
-    if (!context) {
-      return (
-        <div
-          className={cn(
-            "flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-1 text-mini text-muted-foreground/50",
-            alignRight ? "justify-end" : "justify-start",
-          )}
-        >
-          {items.map(renderStat)}
-        </div>
-      );
-    }
-
     return (
-      <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-mini text-muted-foreground/50">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {items.map(renderStat)}
-        </div>
-        <ContextGauge
-          usedTokens={context.usedTokens}
-          limitTokens={context.limitTokens}
-          onCompress={onCompress}
-        />
+      <div
+        className={cn(
+          "flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-1 text-mini text-muted-foreground/50",
+          alignRight ? "justify-end" : "justify-start",
+        )}
+      >
+        {items.map(renderStat)}
       </div>
     );
   },
 );
+
+/** 只有 notice 的用户消息(APP 空闲时收到运行时通知开的那一轮)。重试 = 从这条重新生成。 */
+function NoticeMessage({
+  message,
+  onRetry,
+  onDelete,
+}: {
+  message: MessageDto;
+  onRetry?: () => void | Promise<void>;
+  onDelete?: (messageId: string) => void | Promise<void>;
+}) {
+  const { t } = useTranslation("message");
+  const notices = React.useMemo(
+    () => message.parts.filter((part): part is NoticePart => part.type === "notice"),
+    [message.parts],
+  );
+  const run = (action: () => void | Promise<void>) => {
+    void Promise.resolve()
+      .then(action)
+      .catch(() => toast.error(t("chat_message.action_failed")));
+  };
+  const handleDelete = onDelete
+    ? async () => {
+        const confirmed = await confirmDialog({ title: t("chat_message.delete_confirm"), danger: true });
+        if (confirmed) await onDelete(message.id);
+      }
+    : undefined;
+  return (
+    <div className="flex w-full" data-message-role="notice">
+      <NoticeCard
+        notices={notices}
+        onRetry={onRetry ? () => run(onRetry) : undefined}
+        onDelete={handleDelete ? () => run(handleDelete) : undefined}
+      />
+    </div>
+  );
+}
 
 export const ChatMessage = React.memo(
   ({
@@ -1099,7 +993,6 @@ export const ChatMessage = React.memo(
     onToolApproval,
     onShare,
     onTogglePin,
-    onCompress,
     selecting = false,
     selected = false,
     onToggleSelect,
@@ -1145,6 +1038,16 @@ export const ChatMessage = React.memo(
       },
       [citationUrlMap],
     );
+
+    if (isUser && isNoticeOnly(message.parts)) {
+      return (
+        <NoticeMessage
+          message={message}
+          onRetry={isLastMessage && !loading && onRegenerate ? () => onRegenerate(message.id) : undefined}
+          onDelete={onDelete}
+        />
+      );
+    }
 
     return (
       <div
@@ -1252,7 +1155,6 @@ export const ChatMessage = React.memo(
           message={message}
           alignRight={isUser}
           live={loading}
-          onCompress={onCompress}
         />
       </div>
     );

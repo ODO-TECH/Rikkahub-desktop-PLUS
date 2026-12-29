@@ -19,6 +19,7 @@ import { WindowControlsBar, windowDragRegionProps } from "~/components/window-co
 import { useIsDesktop } from "~/hooks/use-mobile";
 import i18n from "~/i18n";
 import { cn } from "~/lib/utils";
+import { isTauriEnvironment } from "~/lib/system-info";
 import { useSettingsStore } from "~/stores/app-store";
 import type { MediaKind } from "~/types";
 
@@ -77,12 +78,17 @@ export default function ImagesPage() {
 
   return (
     <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
-      {isDesktop ? (
+      {isDesktop && (isTauriEnvironment() || !sidebarOpen) ? (
         // 顶带与对话工作区同源:品牌行坐在画布上,窗控贴右;侧栏浮卡自其下缘起。
+        // Web 端无品牌行/窗控：侧栏展开时不渲染顶带，让内容顶到上面；仅收起侧栏时
+        // 保留一条紧凑工具行承载展开按钮。
         <div
           data-app-titlebar=""
           {...windowDragRegionProps()}
-          className="flex h-[var(--app-band-h)] shrink-0 select-none items-start"
+          className={cn(
+            "flex shrink-0 select-none items-start",
+            isTauriEnvironment() ? "h-[var(--app-band-h)]" : "h-10",
+          )}
         >
           <SidebarBrandRow className="ml-4 mt-1" />
           {/* 收起后的展开入口。放在常驻顶带里,出现/消失不会推动下方内容(工作区收起时

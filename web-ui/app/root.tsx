@@ -90,6 +90,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* R1-1:Tauri 壳(lib.rs)用此旗标区分"本应用已加载"与"连接失败错误页",
             决定是否需要重导航到 sidecar 实际端口。必须内联在 <head> 里尽早执行。 */}
         <script dangerouslySetInnerHTML={{ __html: "window.__RIKKAHUB_APP__=1" }} />
+        {/* 首帧标记运行壳：Web 浏览器（非 Tauri）据此收起桌面窗口顶带，让一级标签栏顶到最上方。 */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'document.documentElement.dataset.tauri="__TAURI_INTERNALS__" in window?"true":"false";',
+          }}
+        />
         {/* 【预绘制·读侧】A 族闪动修复:重放上次会话由 AppContent 字体/缩放效果器
             (本文件,搜 "rikkahub.prepaint.v1" 写侧)算出的最终 CSS 值,让首帧根字号与
             字体链就是正确值 —— 根治"settings 快照到达后根字号突变、rem 布局(含侧边栏

@@ -73,7 +73,7 @@ export function ConversationModePicker({
           ? "可使用工具、计划与子任务"
           : conversationId
             ? "从下一轮起禁用工作区工具，仅保留独立 Skill 与 MCP，直到切回 Agent"
-            : "本会话以纯对话开始：禁用工作区工具，仅保留独立 Skill 与 MCP；随时可切回 Agent"}
+            : "本轮会话以纯对话开始，随时可切回Agent"}
       </span>
     </div>
   );

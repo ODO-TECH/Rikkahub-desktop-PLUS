@@ -21,6 +21,7 @@ import { ensureFreshMcpToken } from "./mcp-oauth";
 import { mcpToolFailureError } from "./mcp-health";
 import { runAskUserTool, runClipboardTool, runGetTimeInfoTool, runTextToSpeechTool } from "./local";
 import { readSkillBody, safeSkillFile } from "./skills";
+import { runSkillScript } from "./builtin-skills";
 import { runSubagentDispatch, type SubagentDispatchInput } from "./subagent";
 import { isToolDiscoveryEnabled, runSearchToolsTool } from "./discovery-store";
 import { TOOL_DISCOVERY_TOOL_NAME } from "./discovery";
@@ -187,6 +188,11 @@ export async function executeToolCall(
     const skillName = String(args.name ?? "").trim();
     if (!getStringArray(assistant.enabledSkills).includes(skillName)) {
       throw new Error(`Skill '${skillName}' is not available. Available skills: ${getStringArray(assistant.enabledSkills).join(", ")}`);
+    }
+    const script = String(args.script ?? "").trim();
+    if (script) {
+      const scriptArgs = Array.isArray(args.args) ? args.args.map((item) => String(item ?? "")) : [];
+      return runSkillScript(skillName, script, scriptArgs);
     }
     const path = String(args.path ?? "").trim();
     const content = path ? (() => {

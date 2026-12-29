@@ -53,6 +53,13 @@ export function embeddedBashAvailableSync(): string | null {
 // 进程内单 Promise 锁(同 mupdf 加载模式):并发首次落地只跑一遍;失败不缓存,下次可重试。
 let landingPromise: Promise<string> | null = null;
 
+/** S3(plan-sandbox-bash-fix §4):落地是否正在进行。
+ *  给 shell-status 载荷用:让前端区分"正在准备"(可以等)与"确实不可用"(要用户动手),
+ *  不再一律显示"稍等一会儿"。 */
+export function embeddedBashLandingInProgress(): boolean {
+  return landingPromise !== null;
+}
+
 /**
  * 懒落地主函数(异步)。返回可用的 bash.exe 路径。
  * 落地失败 reject(已 reportError),并把锁置空以便下次重试;调用方据此降级回系统探测。

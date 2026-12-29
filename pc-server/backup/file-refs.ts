@@ -57,6 +57,49 @@ export function rewriteAndroidFileUrlsDeep(value: JsonValue, map: Map<string, nu
   return value;
 }
 
+export const KELIVO_ATTACHMENT_ROOTS = [
+  "upload", "images", "avatars", "fonts", "skills", "workspaces", "sessions",
+] as const;
+const KELIVO_ROOT_RE = new RegExp(`(?:^|[/\\\\])(${KELIVO_ATTACHMENT_ROOTS.join("|")})[/\\\\]([^/\\\\?#]+)`);
+
+function safeDecodeKelivoSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** 把 Kelivo 备份引用的附件 URI 改写成 PC 形态。支持 kelivo-file:///<root>/<name>、
+ *  file:///.../<root>/<name> 与绝对路径,只认 Kelivo 的附件根白名单;未命中原样透传。 */
+export function rewriteKelivoFileUrl(url: string, map: Map<string, number>): string {
+  if (!/^(?:kelivo-file:\/\/|file:|\/)/i.test(url)) return url;
+  let path = url;
+  if (/^kelivo-file:\/\//i.test(path)) path = path.replace(/^kelivo-file:\/\/+/i, "");
+  const queryIndex = path.search(/[?#]/);
+  if (queryIndex >= 0) path = path.slice(0, queryIndex);
+  const match = path.match(KELIVO_ROOT_RE);
+  if (!match) return url;
+  const root = match[1]!.toLowerCase();
+  const encoded = match[2]!;
+  const decoded = safeDecodeKelivoSegment(encoded);
+  const pcId = map.get(`${root}/${decoded}`) ?? map.get(`${root}/${encoded}`);
+  if (pcId === undefined) return url;
+  return `/api/files/${pcId}/content`;
+}
+
+/** 深改写任意 JSON 值中的 Kelivo 附件引用(只动 URI 形态字符串)。 */
+export function rewriteKelivoFileUrlsDeep(value: JsonValue, map: Map<string, number>): JsonValue {
+  if (typeof value === "string") return rewriteKelivoFileUrl(value, map);
+  if (Array.isArray(value)) return value.map((v) => rewriteKelivoFileUrlsDeep(v, map));
+  if (value && typeof value === "object") {
+    const out: Record<string, JsonValue> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = rewriteKelivoFileUrlsDeep(v as JsonValue, map);
+    return out;
+  }
+  return value;
+}
+
 /** 深改写任意 JSON 值中的 /api/files/<id>/content 引用;map 未命中的 id 原样保留。 */
 export function rewritePcFileUrlsDeep(value: JsonValue, idMap: Map<number, number>): JsonValue {
   if (typeof value === "string") {

@@ -25,6 +25,9 @@ import { markUiActivity } from "../../app-config/analytics";
 import { conversationModelIdFor, fetchAuxiliaryText, modelExists } from "../../conversations/auxiliary";
 import { readGlobalAgentsFile, writeGlobalAgentsFile } from "../../agents/global-agents";
 import { serveAIIcon } from "../../assets/icons";
+import { fetchProviderFavicon } from "../../assets/provider-icon-fetch";
+import { isValidCachedIconId, isSafeBuiltinIconFile, listBundledIconFiles } from "../../assets/provider-icons";
+import type { ProviderIcon } from "../../foundation/types";
 import { sandboxStatus } from "../../workspace/sandbox";
 import { FONT_EXTENSIONS_SET, FONT_MIME, MAX_FONT_BYTES, fontCssName, fontExtension, isBareFileName, isFontFile, listBuiltinFonts, listCustomFonts, listSystemFonts, makeBundledFontEntry, resolveFontFile } from "../../assets/fonts";
 
@@ -161,10 +164,34 @@ export async function handleSystemRoutes(request: Request, url: URL, path: strin
     Bun.spawn(opener, { stdout: "ignore", stderr: "ignore" });
     return json({ ok: true });
   }
+  if (path === "ai-icon/library" && request.method === "GET") {
+    return json({ icons: listBundledIconFiles() });
+  }
   if (path === "ai-icon" && request.method === "GET") {
     const name = url.searchParams.get("name")?.trim();
     if (!name) return error("Missing name", 400);
-    return serveAIIcon(name);
+    const rawRole = url.searchParams.get("role");
+    const role = rawRole === "provider" || rawRole === "search" ? rawRole : "model";
+    let icon: ProviderIcon | undefined;
+    const iconKind = url.searchParams.get("iconKind");
+    if (iconKind === "builtin") {
+      const iconName = url.searchParams.get("iconName")?.trim() ?? "";
+      if (isSafeBuiltinIconFile(iconName)) icon = { kind: "builtin", name: iconName };
+    } else if (iconKind === "cached") {
+      const iconId = url.searchParams.get("iconId")?.trim() ?? "";
+      if (isValidCachedIconId(iconId)) icon = { kind: "cached", id: iconId, source: "favicon" };
+    }
+    return serveAIIcon(name, role, icon);
+  }
+  if (path === "provider-icon/fetch" && request.method === "POST") {
+    const body = await readJson<{ baseUrl?: string }>(request).catch(() => ({} as { baseUrl?: string }));
+    const baseUrl = typeof body?.baseUrl === "string" ? body.baseUrl.trim() : "";
+    if (!baseUrl) return error("Missing baseUrl", 400);
+    try {
+      return json({ icon: await fetchProviderFavicon(baseUrl) });
+    } catch (fetchError) {
+      return error(fetchError instanceof Error ? fetchError.message : "Failed to fetch icon", 400);
+    }
   }
   // 字体目录:三层来源一起返回,前端拼下拉框 + 注入 @font-face。
   // 系统/自定义字体去重:与 builtin 同名(cssName)的系统字体不返回,避免重复显示。

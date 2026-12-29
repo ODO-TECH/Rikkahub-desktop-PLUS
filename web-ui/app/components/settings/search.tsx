@@ -58,7 +58,6 @@ import {
 // Order mirrors APP SearchServiceOptions.TYPES(the "add provider" picker order).
 const SEARCH_SERVICE_TYPE_LABELS: Record<string, string> = {
   bing_local: "Bing",
-  rikkahub: "RikkaHub",
   zhipu: "智谱",
   doubao: "豆包",
   tavily: "Tavily",
@@ -83,7 +82,6 @@ const SEARCH_SERVICE_TYPE_LABELS: Record<string, string> = {
 // 单源供 SelectContent 渲染与 backup 的 android-contract-sync.test.ts 机械化提取共用。
 const SEARCH_SERVICE_CREATABLE_TYPES = [
   "bing_local",
-  "rikkahub",
   "zhipu",
   "doubao",
   "tavily",
@@ -371,11 +369,23 @@ export function SearchSection({
     void api
       .post<{ service: Record<string, unknown> }>("settings/search/service/detail", service)
       .then((result) => {
-        const savedService = toSearchService(result.service);
-        // 新建只追加并打开编辑,不改对话正在用的搜索服务(与后端一致)。
-        patchSettingsLocal((current) => ({
-          searchServices: upsertById(current.searchServices, savedService),
-        }));
+       const savedService = toSearchService(result.service);
+       // 新建置顶并打开编辑,不改对话正在用的搜索服务(与后端一致):置顶后下标顺延一位。
+        // SSE 回推可能早于响应(此时快照里已有新项、下标已由服务端顺延过):存在则只去重置顶,
+        // 不再挪选中下标(否则顺延两次,当前服务漂移)。
+        patchSettingsLocal((current) => {
+          const exists = current.searchServices.some((item) => String(item.id) === String(savedService.id));
+          const rest = current.searchServices.filter((item) => String(item.id) !== String(savedService.id));
+          return exists
+            ? { searchServices: [savedService, ...rest] }
+            : {
+              searchServices: [savedService, ...rest],
+              searchServiceSelected: Math.min(
+                Math.max(0, current.searchServiceSelected) + 1,
+                current.searchServices.length,
+              ),
+            };
+        });
         setDraft(savedService as unknown as Record<string, unknown>);
         setSelectedId(String(savedService.id));
         setTestResult("");
@@ -476,11 +486,22 @@ export function SearchSection({
     void api
       .post<{ service: Record<string, unknown> }>("settings/search/service/detail", next)
       .then((result) => {
-        // 新建只追加并打开编辑,不改对话正在用的搜索服务(与 addService 一致)。
-        patchSettingsLocal((current) => ({
-          searchServices: upsertById(current.searchServices, toSearchService(result.service)),
-        }));
-        setDraft(toSearchService(result.service) as unknown as Record<string, unknown>);
+       // 新建置顶并打开编辑,不改对话正在用的搜索服务(与 addService 一致):下标顺延一位。
+        const copied = toSearchService(result.service);
+        patchSettingsLocal((current) => {
+          const exists = current.searchServices.some((item) => String(item.id) === String(copied.id));
+          const rest = current.searchServices.filter((item) => String(item.id) !== String(copied.id));
+          return exists
+            ? { searchServices: [copied, ...rest] }
+            : {
+              searchServices: [copied, ...rest],
+              searchServiceSelected: Math.min(
+                Math.max(0, current.searchServiceSelected) + 1,
+                current.searchServices.length,
+              ),
+            };
+        });
+       setDraft(toSearchService(result.service) as unknown as Record<string, unknown>);
         setSelectedId(String(result.service.id));
         setTestResult("");
         toast.success(t("settings:search.copied", { name: textValue(next.name) }));
@@ -613,7 +634,7 @@ export function SearchSection({
                     <span className="flex items-center gap-1.5 truncate font-medium">
                       {(() => {
                         const type = String(service.type ?? "").toLowerCase();
-                        const isPreset = type === "bing_local" || type === "rikkahub";
+                        const isPreset = type === "bing_local";
                         const passed =
                           isPreset || (service as Record<string, unknown>).testPassed === true;
                         return (

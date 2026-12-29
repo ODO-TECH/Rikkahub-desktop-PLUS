@@ -22,6 +22,8 @@ export const skillsDir = join(dataDir, "skills");
 export const workspacesDir = join(dataDir, "workspaces");
 // 用户上传的自定义字体。跟 files/skills 同级，落在 pc-data/ 下，gitignored 且应用更新不覆盖。
 export const customFontsDir = join(dataDir, "fonts");
+// 供应商自动获取的 favicon 本地缓存（按内容 sha256 前 16 位命名）。
+export const providerIconCacheDir = join(dataDir, "provider-icons");
 // pi 引擎的 agentDir（方案"客房"：近乎空置、可整目录清空、用户无感）。auth.json/models.json
 // 永不写入——模型与密钥经 ModelRuntime 内存注册注入，唯一事实源是 state.json。
 // P7 起其子目录 sessions/(jsonl 引擎记忆)已退役:启动卫生(data-dir-hygiene)会整目录

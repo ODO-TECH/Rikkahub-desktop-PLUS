@@ -5,20 +5,19 @@ import type { AsrProvider, TtsProvider } from "../../foundation/types";
 import { saveState, state } from "../../persistence/json-store";
 import { friendlyRequestError } from "../../foundation/net";
 import { cancelAllSystemTts } from "../../tools/platform";
-import { unlinkSync } from "node:fs";
 import { callImageGeneration } from "../../media/image-gen";
 import { defaultAsrProvider, isPcKnownAsrType, normalizeAsrProviders, transcribeAudioWithAsrProvider } from "../../media/asr";
 import { DEFAULT_SYSTEM_TTS_ID, defaultTtsProvider, generateSpeechWithTtsProvider, normalizeTtsProviders } from "../../media/tts";
 import { TTS_PROVIDER_TYPES } from "../../media/tts-providers/registry";
 import { RetryableHttpError } from "../../foundation/retry";
-import { extractedTextPath } from "../../files/index";
+import { generatedImageFileIds, releaseUnreferencedFileIds } from "../../files/live-refs";
 import { error, json, readJson } from "../request";
 import { updateSettings } from "../../app-config";
 
 /**
- * 删除一组生成图(账本 generatedImages + 关联 StoredFile + 磁盘字节 + 抽取旁车)。
- * 修复既有缺口:原单删只摘 generatedImages 条目,文件字节与 files 账本永久残留(磁盘泄漏)。
- * 与 files.ts 删除纪律一致:历史去重条目共享同一路径时,仅当无其余引用才删字节。
+ * 删除一组生成图(账本 generatedImages 条目 + 单源裁决回收关联 StoredFile)。
+ * 只摘账本条目、把相关文件 id 交由 releaseUnreferencedFileIds 统一裁决:仍被消息/设置/
+ * 其它作品引用的保留(杜绝跨域误删),不再被引用的从 files 账本移除并物理删除字节与抽取旁车。
  * 返回实际删除的图片数(已不存在的幂等跳过)。
  */
 function deleteGeneratedImagesById(ids: string[]): number {
@@ -26,17 +25,12 @@ function deleteGeneratedImagesById(ids: string[]): number {
   const targets = state.generatedImages.filter((image) => idSet.has(image.id));
   if (targets.length === 0) return 0;
   state.generatedImages = state.generatedImages.filter((image) => !idSet.has(image.id));
+  const candidates = new Set<number>();
   for (const target of targets) {
-    if (target.fileId == null) continue;
-    // 先取路径再摘账本条目——顺序反了会查不到路径,字节就删不掉。
-    const filePath = state.files.find((file) => file.id === target.fileId)?.path;
-    state.files = state.files.filter((file) => file.id !== target.fileId);
-    if (filePath && !state.files.some((file) => file.path === filePath)) {
-      try { unlinkSync(filePath); } catch { /* 不存在/被锁,忽略 */ }
-    }
-    try { unlinkSync(extractedTextPath(target.fileId)); } catch { /* 无旁车 */ }
+    for (const fid of generatedImageFileIds(target)) candidates.add(fid);
   }
-  saveState();
+  if (candidates.size > 0) releaseUnreferencedFileIds(candidates);
+  else saveState();
   return targets.length;
 }
 

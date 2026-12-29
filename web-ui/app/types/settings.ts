@@ -297,10 +297,17 @@ export interface ProviderModel {
   [key: string]: unknown;
 }
 
+export type ProviderIcon =
+  | { kind: "builtin"; name: string }
+  | { kind: "cached"; id: string; source: "favicon" }
+  | { kind: "url"; url: string };
+
 export interface ProviderProfile {
   id: string;
   enabled: boolean;
   name: string;
+  /** 显式图标覆盖:缺省走 name 名称匹配。builtin 指向本地图标库,cached 指向 favicon 缓存。 */
+  icon?: ProviderIcon;
   models: ProviderModel[];
   promptCaching?: boolean;
   promptCacheTtl?: "5m" | "1h";

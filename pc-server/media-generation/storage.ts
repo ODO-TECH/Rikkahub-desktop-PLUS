@@ -6,6 +6,7 @@ import { filesDir } from "../foundation/paths";
 import type { GeneratedMediaRecord, StoredFile } from "../foundation/types";
 import { saveState } from "../persistence/json-store";
 import { state } from "../persistence/json-store";
+import { generatedMediaFileIds, releaseUnreferencedFileIds } from "../files/live-refs";
 import type { MediaKind } from "./types";
 
 const VIDEO_EXT_BY_MIME: Record<string, string> = {
@@ -47,10 +48,18 @@ export function mediaFileUrl(fileId: number): string {
   return `/api/files/${fileId}/content`;
 }
 
-/** 新记录入账（倒序，上限 300）。 */
+/** 新记录入账（倒序，上限 300）。被挤出上限的旧记录独占文件交由单源裁决回收。 */
 export function registerMediaRecord(record: GeneratedMediaRecord): GeneratedMediaRecord {
   state.generatedMedia.unshift(record);
+  const droppedFromLedger = state.generatedMedia.slice(300);
   state.generatedMedia = state.generatedMedia.slice(0, 300);
+  if (droppedFromLedger.length > 0) {
+    const candidates = new Set<number>();
+    for (const media of droppedFromLedger) {
+      for (const fid of generatedMediaFileIds(media)) candidates.add(fid);
+    }
+    if (candidates.size > 0) releaseUnreferencedFileIds(candidates);
+  }
   return record;
 }
 

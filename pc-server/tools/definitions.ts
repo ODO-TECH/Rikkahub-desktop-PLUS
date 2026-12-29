@@ -85,7 +85,7 @@ export function openAiSkillTools(assistant: Assistant, listSkillsImpl = listSkil
       type: "function" as const,
       function: {
         name: "use_skill",
-        description: "Load and apply a skill to get specialized instructions or capabilities.",
+        description: "Load and apply a skill to get specialized instructions, read a skill file, or run a JavaScript CLI script bundled in the skill scripts/ directory.",
         parameters: {
           type: "object",
           properties: {
@@ -93,6 +93,15 @@ export function openAiSkillTools(assistant: Assistant, listSkillsImpl = listSkil
             path: {
               type: "string",
               description: "Optional relative path to a file inside the skill directory. Omit to read the default SKILL.md instructions. Only use paths extracted from Markdown links in the SKILL.md content. Do NOT guess or infer paths.",
+            },
+            script: {
+              type: "string",
+              description: "Optional relative path to a JavaScript script inside the skill's scripts/ directory (e.g. 'scripts/cli.js'). When provided, executes it directly with the app's JS runtime (no shell required) and returns its stdout in 'content'.",
+            },
+            args: {
+              type: "array",
+              items: { type: "string" },
+              description: "CLI arguments passed to 'script' (e.g. [\"search\", \"keyword\"]). Only used together with 'script'.",
             },
           },
           required: ["name"],

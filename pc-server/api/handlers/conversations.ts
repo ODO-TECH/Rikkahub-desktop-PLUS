@@ -36,8 +36,9 @@ import { DEFAULT_TRANSLATION_PROMPT } from "../../app-config/prompts";
 import { attachOcrToImageParts, compressConversation, conversationModelIdFor, englishLanguageName, fetchAuxiliaryText, generateTitleForConversation, isQwenMtModel, markOcrPendingParts, modelExists, resolveFastModelId } from "../../conversations/auxiliary";
 import { compactEngineConversation, dispatchMessageQueue, generateAnswer, resolveEngineForConversation } from "../../conversations/orchestrator";
 import { deleteConversationsById, ensureConversation, findAssistant, finishInterruptedPendingToolsInConversation, hasPendingToolApproval, hasResumableToolParts } from "../../conversations/helpers";
+import { collectMessagePartFileIds, releaseFilesOfRemovedMessages, releaseUnreferencedFileIds } from "../../files/live-refs";
 import { forkConversationTitle } from "../../conversations/fork-title";
-import { cancelWaitingQueuedMessages, editQueuedMessage, enqueueMessage, hasQueuedMessages, holdMessageQueue, pauseMessageQueue, releaseMessageQueueHold, removeQueuedMessage, resumeMessageQueue, waitForQueuedReply } from "../../conversations/message-queue";
+import { cancelWaitingQueuedMessages, editQueuedMessage, enqueueMessage, hasQueuedMessages, holdMessageQueue, pauseMessageQueue, peekQueuedMessageParts, releaseMessageQueueHold, removeQueuedMessage, resumeMessageQueue, waitForQueuedReply } from "../../conversations/message-queue";
 import { pushSteeringMessage, removeSteeringMessage } from "../../conversations/steering-channel";
 import { abortGeneration, awaitingApproval, compressing, generating } from "../../conversations/generation-state";
 import { getWorkspace } from "../../workspace";
@@ -630,14 +631,21 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
     if (queueItem && request.method === "DELETE") {
       const removed = removeQueuedMessage(conversation.id, decodeURIComponent(queueItem[1]));
       if (!removed) return error("Queue item not found", 404);
+      // 撤回排队项:它持有的附件若不再被任何存活消息/队列引用,由单源裁决回收。
+      const candidates = collectMessagePartFileIds(removed.parts);
+      if (candidates.size > 0) releaseUnreferencedFileIds(candidates);
       broadcastConversation(conversation);
       return json({ status: "deleted" });
     }
     if (queueItem && request.method === "POST") {
       const body = await readJson<{ parts?: JsonValue[] }>(request);
       const itemId = decodeURIComponent(queueItem[1]);
+      const previousParts = peekQueuedMessageParts(conversation.id, itemId);
       const ok = editQueuedMessage(conversation.id, itemId, (body.parts ?? []) as MessagePart[]);
       if (!ok) return error("Queue item not found", 404);
+      // 编辑前的旧附件引用:被动掉、且不再被其它持有方引用的回收。
+      const oldRefs = collectMessagePartFileIds(previousParts);
+      if (oldRefs.size > 0) releaseUnreferencedFileIds(oldRefs);
       // 编辑使 steering 通道里的同 id 项失效(通道持的是旧内容快照)——移出通道,
       // 编辑后的消息回到「收尾派发」路径(失去即时性,换内容正确性;对齐事实源纪律)。
       removeSteeringMessage(conversation.id, itemId);
@@ -736,6 +744,7 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
       abortGeneration(conversation.id, "replaced");
       generating.delete(conversation.id);
       finishInterruptedPendingToolsInConversation(conversation);
+      const nodesBeforeRegenerate = [...conversation.messages];
       let regenerateAtNodeId: string | undefined;
       if (body.messageId) {
         const nodeIndex = conversation.messages.findIndex((n) =>
@@ -769,6 +778,7 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
       }
       conversation.updateAt = Date.now();
       persistConversation(conversation);
+      releaseFilesOfRemovedMessages(nodesBeforeRegenerate, conversation.messages);
       broadcastConversation(conversation);
       void generateAnswer(conversation, regenerateAtNodeId);
       return json({ status: "accepted" }, { status: 202 });
@@ -792,6 +802,7 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
     const messageDelete = sub.match(/^messages\/([^/]+)$/);
     if (messageDelete && request.method === "DELETE") {
       const messageId = decodeURIComponent(messageDelete[1]);
+      const nodesBeforeDelete = conversation.messages;
       let changed = false;
       let survivingChangedNode: MessageNode | null = null;
       conversation.messages = conversation.messages
@@ -806,6 +817,7 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
       if (!changed) return error("Message not found", 404);
       conversation.updateAt = Date.now();
       persistConversation(conversation);
+      releaseFilesOfRemovedMessages(nodesBeforeDelete, conversation.messages);
       // I-2:删的是节点内某个分支(节点留存)时,同样按 id 推 node_update(理由同分支切换)。
       // 整节点消失是结构变化,由快照清单比对捕获,无需单帧。
       if (survivingChangedNode) broadcastNodeUpdate(conversation, survivingChangedNode);
@@ -872,12 +884,17 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
       const edited = message(msg.role, markOcrPendingParts(editedParts, picked.model), msg.modelId);
       node.messages.push(edited);
       node.selectIndex = node.messages.length - 1;
+      const nodesBeforeEdit = conversation.messages;
       if (msg.role === "USER") {
         conversation.messages = conversation.messages.slice(0, nodeIndex + 1);
         conversation.chatSuggestions = [];
       }
       conversation.updateAt = Date.now();
       persistConversation(conversation);
+      if (msg.role === "USER") {
+        // USER 编辑会截断其后节点:被截断消息引用的附件交由单源裁决回收。
+        releaseFilesOfRemovedMessages(nodesBeforeEdit, conversation.messages);
+      }
       // I-2:被编辑节点按 id 推 node_update(理由同分支切换);其后的截断由快照清单捕获。
       broadcastNodeUpdate(conversation, node);
       broadcastConversation(conversation);

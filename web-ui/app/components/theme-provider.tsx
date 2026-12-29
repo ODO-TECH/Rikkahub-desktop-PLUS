@@ -3,7 +3,6 @@ import i18n from "~/i18n";
 import api from "~/services/api";
 import { useSettingsStore } from "~/stores/app-store";
 import type { DisplaySetting } from "~/types";
-
 export type ThemeMode = "dark" | "light" | "system";
 export type Theme = ThemeMode;
 
@@ -12,17 +11,15 @@ export type Theme = ThemeMode;
 // 然后到 conversation-sidebar 的 COLOR_THEME_OPTIONS 加选项。
 export const BUILTIN_COLOR_THEMES: readonly string[] = [
   "default",
-  "mono",
+  "sakura",
+  "ocean",
+  "black",
+  "minimal",
   "claude",
-  "claude-plus",
   "vermillion",
-  "amber-mono",
-  "mx-brutalist",
-  "tiesen",
-  "vescrow",
 ];
 
-// colorTheme 是内置主题名(default/claude/mono)或用户主题的 id("user-xxx"),所以用 string。
+// colorTheme 是内置主题名或用户主题的 id("user-xxx"),所以用 string。
 export type ColorTheme = string;
 
 export type CustomThemeCss = {
@@ -155,6 +152,9 @@ function resolveColorTheme(stored: unknown, userThemes: UserTheme[], fallback: C
   if (stored === "custom") return userThemes[0]?.id ?? fallback;
   // 已移除的内置主题
   if (stored === "t3-chat" || stored === "bubblegum") return fallback;
+  // 去重合并的旧内置主题:mono → black(中性黑),claude-plus → claude
+  if (stored === "mono") return "black";
+  if (stored === "claude-plus") return "claude";
   // 指向不存在用户主题的脏值
   if (stored.startsWith("user-")) {
     return userThemes.some((u) => u.id === stored) ? stored : fallback;

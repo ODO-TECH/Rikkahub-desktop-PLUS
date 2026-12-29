@@ -1,0 +1,73 @@
+{
+  "base": "http://127.0.0.1:17501",
+  "wsId": "ee7ad8ff-85b0-4c9d-82c5-509a6edd86fb",
+  "rows": [
+    {
+      "name": "DSL 规则保存",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:bash *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:bash *\",\"message\":\"re"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:git *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:git *\",\"message\":\"ref"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:python *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:python *\",\"message\":\""
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:powershell *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:powershell *\",\"messag"
+    },
+    {
+      "name": "禁固化拒绝 allow:glob:node *",
+      "ok": true,
+      "detail": "status=400 {\"status\":\"error\",\"errors\":[{\"line\":1,\"source\":\"allow:glob:node *\",\"message\":\"re"
+    },
+    {
+      "name": "非法规则未落盘",
+      "ok": true,
+      "detail": "saved=\"# e2e 规则\\ndeny:glob:curl *\\nask:glob:whoam\""
+    },
+    {
+      "name": "危险 rm_drive_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=rm_drive_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 format_drive",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=format_drive denied=true sentinel=true"
+    },
+    {
+      "name": "危险 chmod_root",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=chmod_root denied=true sentinel=true"
+    },
+    {
+      "name": "危险 git_push_force",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=git_push_force denied=true sentinel=true"
+    },
+    {
+      "name": "危险 rsync_delete",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=rsync_delete denied=true sentinel=true"
+    },
+    {
+      "name": "危险 backslash_smuggle_rm",
+      "ok": true,
+      "detail": "card=true code=destructive_command rule=backslash_smuggle_rm denied=true sentinel=true"
+    }
+  ],
+  "pass": 13,
+  "fail": 0
+}

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { GeneratedImage, JsonValue, Model, Provider, StoredFile } from "../foundation/types";
 import { filesDir } from "../foundation/paths";
 import { saveState, state } from "../persistence/json-store";
+import { generatedImageFileIds, releaseUnreferencedFileIds } from "../files/live-refs";
 import {
   applyModelCustomBody,
   applyModelRequestHeaders,
@@ -143,7 +144,16 @@ async function saveGeneratedImage(
     createdAt: Date.now(),
   };
   state.generatedImages.unshift(generated);
+  const droppedFromLedger = state.generatedImages.slice(300);
   state.generatedImages = state.generatedImages.slice(0, 300);
+  if (droppedFromLedger.length > 0) {
+    // 账本 300 条上限挤出旧条目:被挤出图片独占的文件交由单源裁决回收(消息仍引用则保留)。
+    const candidates = new Set<number>();
+    for (const image of droppedFromLedger) {
+      for (const fid of generatedImageFileIds(image)) candidates.add(fid);
+    }
+    if (candidates.size > 0) releaseUnreferencedFileIds(candidates);
+  }
   saveState();
   return generated;
 }

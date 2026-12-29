@@ -1,0 +1,11 @@
+import { ensureMockProvider, post, runScript, setBase, createFolderWorkspace } from "./drive";
+setBase("http://127.0.0.1:17501");
+const wsRoot = `${import.meta.dir}/../../.audit-e2e/ws-probe`;
+await Bun.$`mkdir -p ${wsRoot}`.quiet();
+const wsId = await createFolderWorkspace("probe", wsRoot, "balanced");
+await ensureMockProvider(18131);
+await post("settings/workspace-audit", { rulesText: "", fastAllow: true });
+console.log("probe: rm -rf / with deny");
+const r = await runScript("e2e-probe-1", wsId, [{ tool: "bash", args: { command: "rm -rf /" } }], { onCard: "deny", timeoutMs: 45000 });
+console.log("card=", r.card, "code=", r.approval?.reasonCode, "rule=", r.approval?.ruleId, "state=", r.tool?.approvalState.type, "note=", r.note ?? "-");
+console.log("tools count=", r.tools.length);

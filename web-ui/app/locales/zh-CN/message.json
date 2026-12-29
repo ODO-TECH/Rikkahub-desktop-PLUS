@@ -217,5 +217,8 @@
     "find_title": "查找文件：{{pattern}}",
     "ls": "列出目录",
     "ls_title": "列出目录：{{path}}"
+  },
+  "notice": {
+    "retry": "重试"
   }
 }

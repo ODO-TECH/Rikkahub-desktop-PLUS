@@ -31,13 +31,13 @@ export { PC_KNOWN_ASR_TYPES } from "./index";
 //
 // 2026-11-18 随安卓上游 master(41d77f1e,提交 f361bbc1「新增 DeepSeek 语音合成与语音识别」)
 // 刷新:搜索服务 / TTS / ASR 三张集合各加 `deepseek`(@SerialName 逐字核对过 Kotlin 源码)。
-// 同批核对还发现 UIMessagePart 已有 `notice` 判别符而本快照没有——那是另一件事,未在本次
-// 范围内改动(本机缺 Reference-project/Rikkahub-Android,同步层只警告不报红,故长期沉睡)。
+// 2026-12-19 随安卓 3.4.0 刷新:搜索服务加 `kimi`,`UIMessagePart` 加 `notice`(运行时通知;
+// 对齐上游 235c23fd + 903bca41)。
 
 export const ANDROID_SEARCH_SERVICE_TYPES: ReadonlySet<string> = new Set([
   "bing_local", "zhipu", "tavily", "exa", "searxng", "linkup", "brave", "metaso", "ollama",
   "perplexity", "firecrawl", "jina", "bocha", "rikkahub", "grok", "tinyfish", "serper", "custom_js",
-  "doubao", "deepseek",
+  "doubao", "deepseek", "kimi",
 ]);
 
 /** 安卓 UIMessagePart 全判别符。含已 @Deprecated 但仍在 sealed 集合内的 search/tool_call/
@@ -45,7 +45,7 @@ export const ANDROID_SEARCH_SERVICE_TYPES: ReadonlySet<string> = new Set([
  *  (UIMessagePart.kt:168)——之前 vendored 漏了它,正是「哨兵沉睡」事故的直接证据。 */
 export const ANDROID_MESSAGE_PART_TYPES: ReadonlySet<string> = new Set([
   "text", "image", "video", "audio", "document", "reasoning",
-  "search", "tool_call", "tool_result", "tool", "server_tool",
+  "search", "tool_call", "tool_result", "tool", "server_tool", "notice",
 ]);
 
 export const ANDROID_ANNOTATION_TYPES: ReadonlySet<string> = new Set(["url_citation"]);

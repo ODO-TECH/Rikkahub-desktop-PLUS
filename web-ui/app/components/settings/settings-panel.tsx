@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { ProxyNavDot } from "~/components/settings/proxy";
 import {
   SETTINGS_NAV,
+  SETTINGS_NAV_GROUPS,
   settingsNavItem,
   settingsSubItems,
   type SettingsTabId,
@@ -29,34 +30,45 @@ export function SettingsNavList({
 }) {
   const { t } = useTranslation();
   return (
-    <nav className={cn("space-y-1", className)}>
-      {SETTINGS_NAV.map((item) => {
-        const Icon = item.icon;
-        const selected = item.id === active;
+    <nav className={cn("space-y-4", className)}>
+      {SETTINGS_NAV_GROUPS.map((group) => {
+        const items = SETTINGS_NAV.filter((item) => item.group === group.id);
+        if (items.length === 0) return null;
         return (
-          <button
-            key={item.id}
-            type="button"
-            aria-current={selected ? "page" : undefined}
-            className={cn(
-              // 选中/未选同字重同字色:只靠底色与阴影区分,选中时文字宽度不跳。
-              "flex w-full items-center gap-3 rounded-[var(--ds-radius-md)] px-3 py-2 text-left text-sm font-medium text-[var(--ds-text-primary)] outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring/50",
-              selected
-                ? "bg-[var(--ds-surface-100)] shadow-[var(--ds-elevation-100)]"
-                : "hover:bg-[var(--ds-on-surface)]",
-            )}
-            onClick={() => onSelect(item.id)}
-          >
-            <Icon
-              className={cn(
-                "size-[1.125rem] shrink-0 transition-colors",
-                selected ? "text-[var(--ds-text-primary)]" : "text-[var(--ds-icon)]",
-              )}
-            />
-            <span className="min-w-0 truncate">{t(item.labelKey)}</span>
-            {/* 专题10-⑥:代理运行态小绿点——打开设置任意页即可看到,不必点进代理页 */}
-            {item.id === "network" && <ProxyNavDot />}
-          </button>
+          <div key={group.id} className="space-y-1">
+            <div className="px-3 pb-1 text-[0.6875rem] font-medium tracking-wide text-[var(--ds-text-tertiary)]">
+              {t(group.labelKey)}
+            </div>
+            {items.map((item) => {
+              const Icon = item.icon;
+              const selected = item.id === active;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={selected ? "page" : undefined}
+                  className={cn(
+                    // 选中/未选同字重同字色:只靠底色与阴影区分,选中时文字宽度不跳。
+                    "flex w-full items-center gap-3 rounded-[var(--ds-radius-md)] px-3 py-2 text-left text-sm font-medium text-[var(--ds-text-primary)] outline-none transition-[background-color,box-shadow,color] duration-(--ds-duration-base) focus-visible:ring-2 focus-visible:ring-ring/50",
+                    selected
+                      ? "bg-[var(--ds-surface-100)] shadow-[var(--ds-elevation-100)]"
+                      : "hover:bg-[var(--ds-on-surface)]",
+                  )}
+                  onClick={() => onSelect(item.id)}
+                >
+                  <Icon
+                    className={cn(
+                      "size-[1.125rem] shrink-0 transition-colors",
+                      selected ? "text-[var(--ds-text-primary)]" : "text-[var(--ds-icon)]",
+                    )}
+                  />
+                  <span className="min-w-0 truncate">{t(item.labelKey)}</span>
+                  {/* 专题10-⑥:代理运行态小绿点——打开设置任意页即可看到,不必点进代理页 */}
+                  {item.id === "preferences" && <ProxyNavDot />}
+                </button>
+              );
+            })}
+          </div>
         );
       })}
     </nav>

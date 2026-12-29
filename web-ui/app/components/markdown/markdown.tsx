@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Streamdown, type PluginConfig } from "streamdown";
+import remend, { type RemendOptions } from "remend";
 import { cjk } from "@streamdown/cjk";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -13,6 +14,7 @@ import {
   tailRenderIntervalMs,
   type FrozenPrefix,
 } from "./frozen-prefix";
+import { stabilizeStreamingLatexTail } from "./latex-guard";
 import "katex/dist/katex.min.css";
 import "./markdown.css";
 import "streamdown/styles.css";
@@ -41,7 +43,13 @@ const STREAMDOWN_CONTROLS = { code: false, mermaid: false } as const;
 const STREAMDOWN_LINK_SAFETY = { enabled: true } as const;
 
 // Regex patterns for preprocessing
-const INLINE_LATEX_REGEX = /\\\((.+?)\\\)/g;
+const STATIC_STREAMDOWN_BLOCKS: string[] = [];
+const parseStaticStreamdownBlocks = (): string[] => STATIC_STREAMDOWN_BLOCKS;
+// 关闭 remend 内置 katex 补闭合：半条公式（如花括号未闭合的 \\frac{1}{）被强行补 $$ 会产生 KaTeX 红错；
+// 未闭合公式先由 stabilizeStreamingLatexTail 暂包成行内代码草稿，闭合后自动切回正式公式。
+const STREAMING_REMEND_OPTIONS: RemendOptions = { katex: false };
+
+const INLINE_LATEX_REGEX = /\\\(([\s\S]+?)\\\)/g;
 const BLOCK_LATEX_REGEX = /\\\[(.+?)\\\]/gs;
 const CODE_BLOCK_REGEX = /```[\s\S]*?```|`[^`\n]*`/g;
 // 块级 LaTeX 内部换行会让 KaTeX 渲染失败。对齐安卓
@@ -80,7 +88,7 @@ function preProcess(content: string): string {
       return match;
     }
     const formula = String(group1).trim().replace(LATEX_BLOCK_LINE_BREAK_REGEX, " ");
-    return `$$${formula}$$`;
+    return `$\n${formula}\n$`;
   });
 
   result = result.replace(
@@ -191,7 +199,10 @@ export default function Markdown({
   const activeTail = useAdaptiveTail(rawTail, isAnimating);
   // 流式中只预处理活动尾部(前缀的预处理产物随晋升增量累积,见 frozen-prefix.ts);
   // 完成态前缀恒为空,此处即整文,与旧管线逐字节一致。
-  const processedTail = React.useMemo(() => preProcess(activeTail), [activeTail]);
+  const processedTail = React.useMemo(() => {
+    const base = preProcess(isAnimating ? stabilizeStreamingLatexTail(activeTail) : activeTail);
+    return isAnimating ? remend(base, STREAMING_REMEND_OPTIONS) : base;
+  }, [activeTail, isAnimating]);
 
   // Streamdown 的 custom components 提到 useMemo:流式输出时 Markdown 每个 token delta 都会
   // re-render,内联的 components 对象每次都是新引用,Streamdown 内部 memo 失效、重建自定义
@@ -315,12 +326,10 @@ export default function Markdown({
         plugins={STREAMDOWN_PLUGINS}
         animated={false}
         isAnimating={isAnimating}
-        // 完成态消息走 static 模式:跳过 remend(流式截断修补,每次渲染对全文扫描,
-        // 实测占单条消息渲染成本的 ~60%)与 useTransition 状态机。历史消息批量挂载
-        // (打开会话首帧 ~10 条)直接受益;流式中的消息保持 streaming 语义不变。
-        // 中途终止的残破 markdown(未闭合围栏等)从“静默修补”变为按原文渲染——与安卓
-        // 端完成态渲染行为一致。
-        mode={isAnimating ? "streaming" : "static"}
+        // 对齐上游 desktop：统一走 static 单次渲染（remend 已在上方用 katex:false 自行执行），
+        // 并注入恒定空分块数组避免 Streamdown 内部再跑一次 Lexer.lex 与按空行切碎跨行公式。
+        mode="static"
+        parseMarkdownIntoBlocksFn={parseStaticStreamdownBlocks}
         controls={STREAMDOWN_CONTROLS}
         linkSafety={STREAMDOWN_LINK_SAFETY}
         components={components}

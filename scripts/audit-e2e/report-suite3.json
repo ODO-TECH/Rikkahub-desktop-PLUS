@@ -1,0 +1,42 @@
+{
+  "base": "http://127.0.0.1:17502",
+  "rows": [
+    {
+      "name": "skill 绑定到助手",
+      "ok": true,
+      "detail": "status=200 {\"status\":\"ok\"}"
+    },
+    {
+      "name": "① use_skill 读到技能正文",
+      "ok": true,
+      "detail": "card=false out={\"type\":\"text\",\"text\":\"{\\\"name\\\":\\\"e2e-skill\\\",\\\"content\\\":\\\"# E2E Skill\\\\n\\\\nThis skill's only job is to prove use_skill works under the restricted sandbox.\\\\nMark: SKILL_OK_7391\\\\n\\\"}\"}"
+    },
+    {
+      "name": "② write+read 工作区内正常(Low 已标)",
+      "ok": true,
+      "detail": "wrote=true readBack=true err={\"type\":\"text\",\"text\":\"Successfully wrote 18 bytes to D:\\\\My Work\\\\软件\\\\rikkahub\\\\reimuII\\\\.audit-e2e\\\\ext-ws\\\\tool-file."
+    },
+    {
+      "name": "③ bash 在 Low 工作区写成功(S1 修复验收)",
+      "ok": true,
+      "detail": "mounted=true exists=true out={\"type\":\"text\",\"text\":\"(no output)\",\"metadata\":{\"workspace\":{\"tool\":\"bash\",\"details\":{\"exitCode\":0}}}}"
+    },
+    {
+      "name": "④a MCP 服务器注册",
+      "ok": true,
+      "detail": "status=200 {\"status\":\"ok\",\"server\":{\"type\":\"stdio\",\"id\":\"e2e-mini-mcp\",\"requiresWorkspace\":false,\"url\":\"\",\"command\":\"C:\\\\Users\\\\ZJW\\\\AppData\\\\Roaming\\\\"
+    },
+    {
+      "name": "④b MCP 同步 tools/list",
+      "ok": true,
+      "detail": "status=200 {\"status\":\"ok\",\"tools\":[{\"enable\":true,\"name\":\"echo\",\"description\":\"Echo the input text\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}}}"
+    },
+    {
+      "name": "④c MCP echo 调用返回",
+      "ok": true,
+      "detail": "card=true out={\"type\":\"text\",\"text\":\"echo:MCP_SANDBOX_OK\"}"
+    }
+  ],
+  "pass": 7,
+  "fail": 0
+}
