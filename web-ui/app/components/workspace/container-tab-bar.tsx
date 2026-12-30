@@ -2,6 +2,7 @@ import * as React from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import {
+  Cloud,
   Columns2,
   Folder,
   FolderOpen,
@@ -37,9 +38,12 @@ import { cn } from "~/lib/utils";
 import { extractErrorMessage } from "~/lib/error";
 import {
   CreateFolderWorkspaceDialog,
+  SandboxFields,
   SshBindingFields,
   WorkspaceTrustDialog,
+  sandboxDraftFromWorkspace,
   useSshDeviceOptions,
+  type SandboxDraft,
 } from "~/components/workspace/workspace-create-dialogs";
 import api from "~/services/api";
 import {
@@ -131,6 +135,7 @@ export function ContainerTabBar({
   // B6-①c:ssh 型改的是绑定(设备/目录两个引用),不是路径。
   const [renameDeviceId, setRenameDeviceId] = React.useState("");
   const [renameDirId, setRenameDirId] = React.useState("");
+  const [renameSandbox, setRenameSandbox] = React.useState<SandboxDraft | null>(null);
   const sshOptions = useSshDeviceOptions();
 
   React.useEffect(() => {
@@ -234,7 +239,21 @@ export function ContainerTabBar({
       (renameDeviceId !== renameTarget.sshDeviceId || renameDirId !== renameTarget.sshDirId);
     const nameChanged = !!name && name !== renameTarget.name;
     const rootChanged = renameTarget.type === "folder" && !!root && root !== renameTarget.root;
-    if (!nameChanged && !rootChanged && !bindingChanged) {
+    const existingSandbox = renameTarget.type === "sandbox" ? renameTarget.sandboxConfig : null;
+    const sandboxChanged =
+      renameTarget.type === "sandbox" &&
+      !!renameSandbox &&
+      (!existingSandbox ||
+        renameSandbox.dialect !== existingSandbox.dialect ||
+        renameSandbox.apiUrl.trim() !== existingSandbox.apiUrl ||
+        renameSandbox.domain.trim() !== existingSandbox.domain ||
+        renameSandbox.template.trim() !== existingSandbox.template ||
+        renameSandbox.workspaceDir.trim() !== existingSandbox.workspaceDir ||
+        renameSandbox.idleTimeoutSeconds !== existingSandbox.idleTimeoutSeconds ||
+        renameSandbox.autoPause !== existingSandbox.autoPause ||
+        renameSandbox.publicAccess !== existingSandbox.publicAccess ||
+        !!renameSandbox.apiKey.trim());
+    if (!nameChanged && !rootChanged && !bindingChanged && !sandboxChanged) {
       setRenameTarget(null);
       return;
     }
@@ -244,15 +263,16 @@ export function ContainerTabBar({
         ...(nameChanged ? { name } : {}),
         ...(rootChanged ? { root } : {}),
         ...(bindingChanged ? { sshDeviceId: renameDeviceId, sshDirId: renameDirId } : {}),
+        ...(sandboxChanged && renameSandbox ? { sandbox: renameSandbox } : {}),
       });
       await refresh();
       setRenameTarget(null);
     } catch (err) {
-      toast.error(extractErrorMessage(err, t(rootChanged || bindingChanged ? "workspace.menu.rebind_failed" : "workspace.menu.rename_failed")));
+      toast.error(extractErrorMessage(err, t(rootChanged || bindingChanged || sandboxChanged ? "workspace.menu.rebind_failed" : "workspace.menu.rename_failed")));
     } finally {
       setRenameSaving(false);
     }
-  }, [refresh, renameTarget, renameValue, renameRoot, renameDeviceId, renameDirId, t]);
+  }, [refresh, renameTarget, renameValue, renameRoot, renameDeviceId, renameDirId, renameSandbox, t]);
 
   // B6-①b:打开编辑对话时同步名称与路径草稿(folder 型路径可重绑)。
   // B6-①c:ssh 型同步绑定草稿(缺失时留空串,下拉回到占位)。
@@ -261,6 +281,7 @@ export function ContainerTabBar({
     setRenameRoot(workspace.root);
     setRenameDeviceId(workspace.sshDeviceId ?? "");
     setRenameDirId(workspace.sshDirId ?? "");
+    setRenameSandbox(workspace.type === "sandbox" ? sandboxDraftFromWorkspace(workspace) : null);
     setRenameTarget(workspace);
   }, []);
 
@@ -330,7 +351,9 @@ export function ContainerTabBar({
       onReveal={
         // ssh 型不给"在资源管理器中显示":root 是远端 POSIX 路径,本机 explorer 打不开
         // (后端也对 ssh 型拒绝 workspaces/:id/files*,菜单里留个必失败的项只会让人以为坏了)。
-        key === CHAT_CONTAINER || workspaceById.get(key)?.type === "ssh"
+        key === CHAT_CONTAINER ||
+        workspaceById.get(key)?.type === "ssh" ||
+        workspaceById.get(key)?.type === "sandbox"
           ? undefined
           : () => {
               const workspace = workspaceById.get(key);
@@ -426,7 +449,11 @@ export function ContainerTabBar({
             </div>
             <div className="space-y-1.5">
               <label className="text-compact font-medium text-[var(--ds-text-secondary)]">
-                {renameTarget?.type === "ssh" ? t("workspace.ssh.binding_label") : t("workspace.menu.path_label")}
+                {renameTarget?.type === "ssh"
+                  ? t("workspace.ssh.binding_label")
+                  : renameTarget?.type === "sandbox"
+                    ? t("workspace.sandbox.binding_label")
+                    : t("workspace.menu.path_label")}
               </label>
               {renameTarget?.type === "folder" ? (
                 <>
@@ -453,6 +480,23 @@ export function ContainerTabBar({
                     <div className="text-xs text-muted-foreground">{t("workspace.menu.rebind_notice")}</div>
                   ) : null}
                 </>
+              ) : renameTarget?.type === "sandbox" ? (
+                <div className="space-y-2">
+                  {renameTarget.status === "missing" ? (
+                    <div className="flex items-start gap-2 rounded-[var(--ds-radius-md)] bg-warning/10 px-3 py-2 text-xs text-warning">
+                      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" strokeWidth={2} />
+                      <span>{t("workspace.sandbox.missing_hint")}</span>
+                    </div>
+                  ) : null}
+                  {renameSandbox ? (
+                    <SandboxFields
+                      value={renameSandbox}
+                      onChange={setRenameSandbox}
+                      disabled={renameSaving}
+                      hasStoredKey={!!renameTarget.sandboxConfig?.apiKey}
+                    />
+                  ) : null}
+                </div>
               ) : renameTarget?.type === "ssh" ? (
                 // B6-①c:ssh 型换绑 = 换一条「拓展 › SSH」里已授权的目录(1:1 冲突与不可用
                 // 绑定由后端拒绝);没有本机路径可输入,也没有"在资源管理器中显示"。
@@ -577,7 +621,15 @@ function ContainerTab({
   const label = isChat
     ? t("workspace.tabs.chat")
     : (workspace?.name ?? t("workspace.tabs.missing"));
-  const Icon = isChat ? MessageSquare : workspace?.type === "folder" ? FolderOpen : workspace?.type === "ssh" ? Server : Folder;
+  const Icon = isChat
+    ? MessageSquare
+    : workspace?.type === "folder"
+      ? FolderOpen
+      : workspace?.type === "ssh"
+        ? Server
+        : workspace?.type === "sandbox"
+          ? Cloud
+          : Folder;
   // 参考项目 WorkspaceTab 原样移植:28px 高页签,焦点标签与下方组面板(surface-200)连体——
   // 底部 3px 连接条 + 两侧 radial-gradient 反圆角(TAB_CORNER_R),白色顶内衬制造受光面。
   // 非焦点一律画布色 hover(与旧版一致),不再造"组内胶囊"第三视觉态。

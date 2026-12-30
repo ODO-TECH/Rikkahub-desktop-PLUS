@@ -5,6 +5,7 @@
 // 前端 web-ui/app/types/dto.ts 只做 type-only re-export;字段增删属冻结契约变更。
 
 import type { Conversation, Message, MessageNode, WorkspacePermissionPreset, WorkspaceStatus, WorkspaceType } from "./index";
+import type { SandboxConnectionConfig } from "../../workspace/sandbox/config";
 
 // ── 消息级线上明细类型 ──────────────────────────────────────────────
 
@@ -169,6 +170,11 @@ export type WorkspaceDto = {
   updateAt: number;
   lastAccessAt: number;
   status: WorkspaceStatus;
+  sandboxStatus?: "NONE" | "RUNNING" | "PAUSED" | "LOST" | null;
+  /** sandbox 型:连接配置(apiKey 在 DTO 里脱敏为空串,前端保存时留空表示沿用已存密钥)。 */
+  sandboxConfig?: (Omit<SandboxConnectionConfig, "apiKey"> & { apiKey: string }) | null;
+  sandboxId?: string | null;
+  sandboxRevision?: string | null;
 };
 
 /** conversations/paged 响应包装。 */

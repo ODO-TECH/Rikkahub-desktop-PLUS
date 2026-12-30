@@ -14,8 +14,8 @@
 // engineCwd 才是本机会话目录,remote 携带绑定目标。
 
 import { existsSync, mkdirSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
-import type { Conversation, JsonValue, TextPart, ToolOutputEntry, Workspace } from "../foundation/types";
+import { isAbsolute, posix, resolve } from "node:path";
+import type { Assistant, Conversation, JsonValue, TextPart, ToolOutputEntry, Workspace } from "../foundation/types";
 import { getConversation } from "../conversations";
 import { addLog } from "../api/logs";
 import { state } from "../persistence/json-store";
@@ -48,6 +48,14 @@ import {
 } from "./approval";
 import { evaluateUserAuditCommand, userAuditDenyMessage } from "./user-audit-rules";
 import { sandboxBoundaryActive } from "./sandbox";
+import { readyBoundWorkspaces, selectBoundWorkspace } from "./bound";
+import {
+  createSandboxBashOperations,
+  createSandboxEditOperations,
+  createSandboxReadOperations,
+  createSandboxWriteOperations,
+} from "./sandbox/ops";
+import type { SandboxConnectionConfig } from "./sandbox/config";
 import { buildWorkspaceBoundarySnapshot } from "./boundary-snapshot";
 import { observeToolBoundarySafely, type ToolBoundaryObserver } from "../foundation/tool-boundary";
 import { resolveSshBinding } from "../ssh/workspace-binding";
@@ -144,6 +152,8 @@ export interface WorkspaceRuntime {
   engineCwd: string;
   /** 远程绑定目标;null = 本地工作区(managed/folder)。非 null 时工具走 ssh 内核分支。 */
   remote: SshWorkspaceTarget | null;
+  /** 云沙箱连接配置;null = 非 sandbox 工作区。非 null 时工具走 sandbox ops 分支。 */
+  sandbox: SandboxConnectionConfig | null;
 }
 
 /** 会话可用工作区的三道闸:存在、根目录健在、已过信任门;ssh 型再加第四条(配置层绑定完整:
@@ -157,7 +167,9 @@ function workspaceUnavailableReason(workspace: Workspace | null): string | null 
   if (workspaceStatus(workspace) === "missing") {
     return workspace.type === "ssh"
       ? `the SSH workspace binding is not usable (${workspace.root})`
-      : `the workspace root folder is missing (${workspace.root})`;
+      : workspace.type === "sandbox"
+        ? `the cloud sandbox configuration is incomplete (${workspace.root})`
+        : `the workspace root folder is missing (${workspace.root})`;
   }
   if (workspace.type === "folder" && workspace.trustedAt == null) {
     return "the workspace folder has not been trusted yet — the user must confirm trust first";
@@ -179,16 +191,29 @@ function resolveCwd(workspace: Workspace, workspaceCwd: string | null | undefine
   }
 }
 
+function resolveSandboxCwd(root: string, workspaceCwd: string | null | undefined): string {
+  const raw = String(workspaceCwd ?? "").trim();
+  if (!raw) return root;
+  const absolute = raw.startsWith("/") ? posix.normalize(raw) : posix.resolve(root, raw);
+  if (root === "/") return absolute;
+  return absolute === root || absolute.startsWith(`${root}/`) ? absolute : root;
+}
+
 /** 运行时构造的单一出处:挂载判定与执行分发都走这里,两条路径的 root/cwd/engineCwd/remote
  *  口径不允许分叉(分叉过一次就是在"声明能用的工具"与"执行时的工作目录"之间制造偏差)。 */
 function buildRuntime(workspace: Workspace, workspaceCwd: string | null | undefined): WorkspaceRuntime {
   const isRemote = workspace.type === "ssh";
+  const sandboxConfig = workspace.type === "sandbox" ? workspace.sandboxConfig ?? null : null;
   const binding = isRemote ? resolveSshBinding(workspace.sshDeviceId, workspace.sshDirId) : null;
   // 到这里 ssh 绑定必然可用(workspaceUnavailableReason 已过);target 为 null 只可能是
   // 调用方没先查不可用原因,兜底回落到 workspace.root 让后续守卫报错,不静默造空边界。
   const remote = binding?.target ?? null;
-  const root = remote?.root ?? workspace.root;
-  const cwd = remote ? resolveRemoteWorkspaceCwd(root, workspaceCwd) : resolveCwd(workspace, workspaceCwd);
+  const root = remote?.root ?? sandboxConfig?.workspaceDir ?? workspace.root;
+  const cwd = remote
+    ? resolveRemoteWorkspaceCwd(root, workspaceCwd)
+    : sandboxConfig
+      ? resolveSandboxCwd(root, workspaceCwd)
+      : resolveCwd(workspace, workspaceCwd);
   if (remote) {
     // 引擎本地目录自愈创建(与 bash 的 tmp/ 同一套路):宿主目录在"创建工作区"时就建了,
     // 这里只兜住手改库/删过目录的存量状态,免得 pi 对着一个不存在的 cwd 报诊断。
@@ -203,6 +228,7 @@ function buildRuntime(workspace: Workspace, workspaceCwd: string | null | undefi
     // pi 的本地会话目录只能是工作区宿主目录。
     engineCwd: remote ? workspaceHostDir(workspace.id) : cwd,
     remote,
+    sandbox: sandboxConfig,
   };
 }
 
@@ -229,6 +255,7 @@ export function workspaceRuntimeForConversation(
  *  ssh 内核自己探测(提示词层见 ssh/workspace-prompt.ts)。 */
 export function mountedWorkspaceToolNames(workspace?: Workspace | null): WorkspaceToolName[] {
   if (workspace?.type === "ssh") return [...REMOTE_WORKSPACE_TOOL_NAMES];
+  if (workspace?.type === "sandbox") return ["read", "read_files", "bash", "edit", "write"];
   return shellAvailability().available
     ? ["read", "read_files", "bash", "edit", "write"]
     : ["read", "read_files", "edit", "write", "grep", "find", "ls"];
@@ -251,6 +278,9 @@ function buildWorkspaceTool(
   // 远程分支:内核在 ssh/workspace-tools.ts(同一契约、换一套手),超长输出仍然落本地
   // tmp/——落盘的是给模型续读用的文本,与命令在哪台机器上跑无关。
   const tmpDir = workspaceTmpDir(runtime.workspace.id);
+  if (runtime.sandbox) {
+    return buildSandboxWorkspaceTool(name, runtime, tmpDir, runtime.sandbox, editContract);
+  }
   if ((runtime.remote || name === "bash") && !existsSync(tmpDir)) mkdirSync(tmpDir, { recursive: true });
   if (runtime.remote) {
     return buildRemoteWorkspaceTool(name, runtime.remote, runtime.cwd, {
@@ -322,28 +352,113 @@ function buildWorkspaceTool(
   }
 }
 
+function buildSandboxWorkspaceTool(
+  name: WorkspaceToolName,
+  runtime: WorkspaceRuntime,
+  tmpDir: string,
+  sandbox: SandboxConnectionConfig,
+  editContract?: EditContract,
+): WorkspaceToolDefinition<unknown, unknown> {
+  const context = { workspaceId: runtime.workspace.id, config: sandbox, root: runtime.root };
+  switch (name) {
+    case "read":
+      return createReadTool(runtime.cwd, { operations: createSandboxReadOperations(context) }) as WorkspaceToolDefinition<unknown, unknown>;
+    case "read_files":
+      return createReadFilesTool(runtime.cwd, {
+        readContract: readContractEnabled(),
+        operations: createSandboxReadOperations(context),
+      }) as WorkspaceToolDefinition<unknown, unknown>;
+    case "write":
+      return createWriteTool(runtime.cwd, { operations: createSandboxWriteOperations(context) }) as WorkspaceToolDefinition<unknown, unknown>;
+    case "edit": {
+      const baseOps = createSandboxEditOperations(context);
+      return createEditTool(runtime.cwd, {
+        operations: editContract ? createEditContractOperations(baseOps, editContract) : baseOps,
+      }) as WorkspaceToolDefinition<unknown, unknown>;
+    }
+    case "bash":
+      return createBashTool(runtime.cwd, {
+        tempFileDir: tmpDir,
+        resumableOutput: resumableOutputEnabled(),
+        operations: createSandboxBashOperations(context),
+      }) as WorkspaceToolDefinition<unknown, unknown>;
+    default:
+      throw new Error(`Tool '${name}' is not available in a cloud sandbox workspace.`);
+  }
+}
+
+function resolveAssistantFor(conversation: { assistantId?: string } | null | undefined, assistant?: Assistant | null): Assistant | null {
+  if (assistant) return assistant;
+  const id = conversation?.assistantId;
+  if (!id) return null;
+  return state?.settings?.assistants?.find((item) => item.id === id) ?? null;
+}
+
+function withWorkspaceParameter(
+  parameters: Record<string, unknown>,
+  labels: string[],
+  toolDescription: string,
+): { parameters: Record<string, unknown>; description: string } {
+  const clone = JSON.parse(JSON.stringify(parameters)) as Record<string, unknown>;
+  const properties = (clone.properties && typeof clone.properties === "object" ? clone.properties : {}) as Record<string, unknown>;
+  properties.workspace = {
+    type: "string",
+    description: `Target workspace label (one of: ${labels.join(", ")}).`,
+    enum: labels,
+  };
+  clone.properties = properties;
+  clone.required = [...(Array.isArray(clone.required) ? clone.required as string[] : []), "workspace"];
+  return {
+    parameters: clone,
+    description: `${toolDescription}\nMultiple workspaces are bound to this assistant. Pass the target workspace label in the 'workspace' argument (one of: ${labels.join(", ")}).`,
+  };
+}
+
 /** 进模型的 tools 声明(OpenAI function 形状,与 tools/definitions.ts 生态一致)。
  *  条件挂载:非工作区会话/工作区不可用 → 空数组(同一会话内稳定,不破 tools 尾锚,§9.2)。 */
 export function openAiWorkspaceTools(
-  conversation: Pick<Conversation, "workspaceId" | "workspaceCwd"> | null | undefined,
+  conversation: (Pick<Conversation, "workspaceId" | "workspaceCwd"> & Partial<Pick<Conversation, "assistantId">>) | null | undefined,
+  assistant?: Assistant | null,
 ): Array<Record<string, JsonValue>> {
-  const runtime = workspaceRuntimeForConversation(conversation);
-  if (!runtime) return [];
+  const resolvedAssistant = resolveAssistantFor(conversation, assistant);
+  const entries = readyBoundWorkspaces(conversation, resolvedAssistant);
+  if (!entries.length) return [];
+  const runtimes = entries.map((entry) => ({
+    entry,
+    runtime: buildRuntime(entry.workspace, entry.primary ? conversation?.workspaceCwd : null),
+  }));
+  const toolNames: WorkspaceToolName[] = [];
+  for (const { runtime } of runtimes) {
+    for (const name of mountedWorkspaceToolNames(runtime.workspace)) {
+      if (!toolNames.includes(name)) toolNames.push(name);
+    }
+  }
+  const multiple = entries.length > 1;
+  const labels = entries.map((entry) => entry.label);
   const readExtras = readContractEnabled()
     ? `${READ_CONTRACT_DESCRIPTION_APPEND}${readDedupEnabled() ? READ_DEDUP_DESCRIPTION_APPEND : ""}`
     : "";
-  return mountedWorkspaceToolNames(runtime.workspace).map((name) => {
-    const tool = buildWorkspaceTool(name, runtime);
+  return toolNames.map((name) => {
+    const owner = runtimes.find(({ runtime }) => mountedWorkspaceToolNames(runtime.workspace).includes(name))
+      ?? runtimes[0];
+    const tool = buildWorkspaceTool(name, owner.runtime);
+    let description = tool.name === "read" || tool.name === "read_files"
+      ? (readExtras ? `${tool.description}${readExtras}` : tool.description)
+      : tool.description;
+    let parameters = tool.name === "edit" && readContractEnabled()
+      ? (editParametersWithContract(tool.parameters as Record<string, unknown>) as JsonValue)
+      : tool.parameters as JsonValue;
+    if (multiple) {
+      const adjusted = withWorkspaceParameter(parameters as Record<string, unknown>, labels, description);
+      parameters = adjusted.parameters as JsonValue;
+      description = adjusted.description;
+    }
     return {
       type: "function",
       function: {
         name: tool.name,
-        // S2/S4 契约开启时把行号/revision/续读/去重说明并进声明(两条生成通路同源继承)。
-        description: tool.name === "read" || tool.name === "read_files" ? (readExtras ? `${tool.description}${readExtras}` : tool.description) : tool.description,
-        // S3:契约开启时 edit 声明多出 expectedRevision / dryRun 两个可选参数。
-        parameters: tool.name === "edit" && readContractEnabled()
-          ? (editParametersWithContract(tool.parameters as Record<string, unknown>) as JsonValue)
-          : tool.parameters as JsonValue,
+        description,
+        parameters,
       },
     } as Record<string, JsonValue>;
   });
@@ -482,20 +597,24 @@ export async function executeWorkspaceToolCore(
 ): Promise<WorkspaceToolOutput<unknown>> {
   if (!isWorkspaceToolName(name)) throw new Error(`Unknown workspace tool: ${name}`);
   const conversation = context?.conversationId ? getConversation(context.conversationId) : null;
-  if (!conversation?.workspaceId) {
+  const assistantForConversation = state?.settings?.assistants?.find((item) => item.id === conversation?.assistantId) ?? null;
+  const hasBinding = Boolean(conversation?.workspaceId || assistantForConversation?.workspaceId || assistantForConversation?.extraWorkspaceIds?.length);
+  if (!hasBinding) {
     throw new Error(
       `Tool '${name}' is only available in workspace conversations. This conversation is not bound to a workspace — stop calling workspace tools.`,
     );
   }
-  const workspace = getWorkspace(conversation.workspaceId);
+  const selected = selectBoundWorkspace(conversation, assistantForConversation, args.workspace);
+  if (!selected.ok) throw new Error(selected.error);
+  const workspace = selected.entry.workspace;
   const unavailable = workspaceUnavailableReason(workspace);
   if (unavailable) throw new Error(`Workspace tools are unavailable: ${unavailable}.`);
-  const runtime = buildRuntime(workspace!, conversation.workspaceCwd);
+  const runtime = buildRuntime(workspace, selected.entry.primary ? conversation?.workspaceCwd : null);
 
   if (name === "bash") {
     // 本机 shell 探针只管本地工作区:远程 bash 的执行手是 ssh 内核(远端 shell 由连接层
     // 探测并缓存),本机装没装 Git Bash 与它无关。
-    if (!runtime.remote) {
+    if (!runtime.remote && !runtime.sandbox) {
       const shell = shellAvailability();
       if (!shell.available) {
         throw new Error(`The bash tool is unavailable on this machine: ${shell.error ?? "no bash shell found"}`);

@@ -28,6 +28,8 @@ import { TOOL_DISCOVERY_TOOL_NAME } from "./discovery";
 import { PLAN_TOOL_NAME, planToolOutcome, planToolResult } from "./plan";
 import { isWorkspaceToolName } from "../workspace/approval";
 import { runWorkspaceTool } from "../workspace/runtime";
+import { getConversation } from "../conversations";
+import { READ_DOCUMENT_TOOL_NAME, readDocument } from "../inference-engine/document-preview";
 
 /** save_memory 工具执行(1.3.2 / 助手级策略):模型可提出 content 与可选 scope,
  *  落点由 assistant.memoryWriteScope 决定(always_* / tool_default_* / readonly),
@@ -100,6 +102,11 @@ export async function executeToolCall(
     throw new Error(`Invalid tool arguments JSON for ${name}: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (name === "save_memory") return runSaveMemoryTool(assistant, args, context);
+  if (name === READ_DOCUMENT_TOOL_NAME) {
+    const conversation = context?.conversationId ? getConversation(context.conversationId) : null;
+    if (!conversation) throw new Error("read_document requires an active conversation");
+    return { output: [{ type: "text" as const, text: readDocument(conversation, args, context?.messageNodeId ?? null) }] };
+  }
   // 子智能体派遣(PC 专属):审批发生在子智能体内部的工具调用上,dispatch 本身免审
   // (与搜索类工具同级)。关闭后拒执的语义同上——历史残留 tool_call 不因开关关闭而执行。
   if (name === "subagent_dispatch") {
@@ -309,4 +316,3 @@ export async function realizeToolResult(result: ToolResult): Promise<ToolOutputE
   }
   return [...result.output, ...extra];
 }
-

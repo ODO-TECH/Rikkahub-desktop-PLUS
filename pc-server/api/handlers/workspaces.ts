@@ -8,6 +8,15 @@
 import type { Workspace } from "../../foundation/types";
 import type { WorkspaceDto } from "../../foundation/types/dto";
 import { createWorkspace, deleteWorkspace, getWorkspace, listWorkspaces, trustWorkspace, updateWorkspace, workspaceStatus } from "../../workspace";
+import { normalizeSandboxConfig } from "../../workspace/sandbox/config";
+import {
+  forgetWorkspaceSandbox,
+  hasSandboxSession,
+  killWorkspaceSandbox,
+  pauseWorkspaceSandbox,
+  sandboxStatusForWorkspace,
+  verifySandboxConfig,
+} from "../../workspace/sandbox/sessions";
 import { deleteWorkspaceEntry, listWorkspaceDir, previewWorkspaceFile, readWorkspaceAgentsFile, readWorkspaceFileForEdit, renameWorkspaceEntry, resolveWorkspacePdf, revealWorkspaceEntry, WorkspaceFileConflictError, writeWorkspaceAgentsFile, writeWorkspaceTextFile } from "../../workspace/files";
 import { mountedWorkspaceToolNames, refreshShellAvailability, shellAvailability } from "../../workspace/runtime";
 import { resolveSshBinding } from "../../ssh/workspace-binding";
@@ -45,10 +54,14 @@ function toDto(workspace: Workspace): WorkspaceDto {
   const binding = workspace.type === "ssh" ? resolveSshBinding(workspace.sshDeviceId, workspace.sshDirId) : null;
   return {
     ...workspace,
+    sandboxConfig: workspace.sandboxConfig ? { ...workspace.sandboxConfig, apiKey: "" } : null,
     status: workspaceStatus(workspace),
     sshTarget: binding?.target?.label ?? null,
     unavailableReason: binding?.reason ?? null,
     unavailableErrorCode: binding?.errorCode ?? null,
+    sandboxStatus: workspace.sandboxConfig
+      ? (hasSandboxSession(workspace.id) ? "RUNNING" : workspace.sandboxId ? "PAUSED" : "NONE")
+      : null,
   };
 }
 
@@ -65,9 +78,11 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
   }
 
   if (path === "workspaces" && request.method === "POST") {
-    const body = await readJson<{ type?: string; name?: string; root?: string; sshDeviceId?: string; sshDirId?: string }>(request);
+    const body = await readJson<{ type?: string; name?: string; root?: string; sshDeviceId?: string; sshDirId?: string; sandbox?: unknown }>(request);
     const type = String(body.type ?? "");
-    if (type !== "managed" && type !== "folder" && type !== "ssh") return error("type must be managed, folder or ssh", 400);
+    if (type !== "managed" && type !== "folder" && type !== "ssh" && type !== "sandbox") {
+      return error("type must be managed, folder, ssh or sandbox", 400);
+    }
     try {
       return json({
         workspace: toDto(createWorkspace({
@@ -76,6 +91,7 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
           root: body.root,
           sshDeviceId: body.sshDeviceId,
           sshDirId: body.sshDirId,
+          sandbox: body.sandbox,
         })),
       });
     } catch (err) {
@@ -92,7 +108,16 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     refreshShellAvailability();
     return json({ shell: shellStatusPayload() });
   }
-
+  if (path === "workspaces/sandbox/verify" && request.method === "POST") {
+    const body = await readJson<{ sandbox?: unknown }>(request);
+    try {
+      const config = normalizeSandboxConfig((body.sandbox ?? {}) as Parameters<typeof normalizeSandboxConfig>[0]);
+      await verifySandboxConfig(config);
+      return json({ ok: true });
+    } catch (err) {
+      return error(err instanceof Error ? err.message : "Sandbox connection failed", 400);
+    }
+  }
   const workspaceRoute = path.match(/^workspaces\/([^/]+)(?:\/(.*))?$/);
   if (!workspaceRoute) return null;
   const workspaceId = decodeURIComponent(workspaceRoute[1]);
@@ -108,7 +133,7 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     // B6-①b:root 仅 folder 型可重绑(校验+信任门重置在领域层),managed 型传 root 会抛错。
     // ssh 型换绑走 sshDeviceId/sshDirId(1:1 与可用性校验在领域层),信任门不重置——理由见
     // workspace/index.ts 的 updateWorkspace。
-    const body = await readJson<{ name?: string; permissionPreset?: string; root?: string; sshDeviceId?: string; sshDirId?: string }>(request);
+    const body = await readJson<{ name?: string; permissionPreset?: string; root?: string; sshDeviceId?: string; sshDirId?: string; sandbox?: unknown }>(request);
     try {
       const updated = updateWorkspace(workspaceId, body);
       if (!updated) return error("Workspace not found", 404);
@@ -118,6 +143,43 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     }
   }
 
+  if (sub === "sandbox/verify" && request.method === "POST") {
+    const workspace = getWorkspace(workspaceId);
+    if (!workspace) return error("Workspace not found", 404);
+    if (workspace.type !== "sandbox" || !workspace.sandboxConfig) return error("Workspace is not a cloud sandbox", 400);
+    try {
+      await verifySandboxConfig(workspace.sandboxConfig);
+      return json({ ok: true });
+    } catch (err) {
+      return error(err instanceof Error ? err.message : "Sandbox connection failed", 400);
+    }
+  }
+  if (sub === "sandbox/status" && request.method === "POST") {
+    const workspace = getWorkspace(workspaceId);
+    if (!workspace) return error("Workspace not found", 404);
+    if (workspace.type !== "sandbox" || !workspace.sandboxConfig) return error("Workspace is not a cloud sandbox", 400);
+    return json({ status: await sandboxStatusForWorkspace(workspace) });
+  }
+  if (sub === "sandbox/pause" && request.method === "POST") {
+    const workspace = getWorkspace(workspaceId);
+    if (!workspace) return error("Workspace not found", 404);
+    if (workspace.type !== "sandbox" || !workspace.sandboxConfig) return error("Workspace is not a cloud sandbox", 400);
+    try {
+      await pauseWorkspaceSandbox(workspace);
+      return json({ workspace: toDto(getWorkspace(workspaceId) ?? workspace) });
+    } catch (err) {
+      return error(err instanceof Error ? err.message : "Failed to pause sandbox", 400);
+    }
+  }
+  if (sub === "sandbox/kill" && request.method === "POST") {
+    const workspace = getWorkspace(workspaceId);
+    if (!workspace) return error("Workspace not found", 404);
+    if (workspace.type !== "sandbox") return error("Workspace is not a cloud sandbox", 400);
+    await killWorkspaceSandbox(workspace);
+    forgetWorkspaceSandbox(workspaceId);
+    return json({ workspace: toDto(getWorkspace(workspaceId) ?? workspace) });
+  }
+
   // ---- 文件面板路由(M3-5,§4.4):path 参数为相对 root 的路径,边界断言在领域层 ----
   if (sub === "files" || sub.startsWith("files/")) {
     const workspace = getWorkspace(workspaceId);
@@ -125,6 +187,9 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     // ssh 型的 root 在远端,本机 fs 一律不可达(见文件头):按码拒绝,界面引到 SSH 文件面板。
     if (workspace.type === "ssh") {
       return error("Remote workspaces are browsed through the SSH file routes", 400, "ssh.use_remote_file_routes");
+    }
+    if (workspace.type === "sandbox") {
+      return error("Sandbox workspaces do not expose the local file routes", 400, "sandbox.files_unsupported");
     }
     const relPath = _url.searchParams.get("path") ?? "";
     try {
@@ -195,6 +260,9 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     if (workspace.type === "ssh") {
       return error("SSH workspaces do not load a project AGENTS.md", 400, "ssh.agents_file_unsupported");
     }
+    if (workspace.type === "sandbox") {
+      return error("Sandbox workspaces do not load a project AGENTS.md", 400, "sandbox.agents_file_unsupported");
+    }
     try {
       if (request.method === "GET") {
         return json({ agentsFile: readWorkspaceAgentsFile(workspace) });
@@ -216,6 +284,12 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
   }
 
   if (!sub && request.method === "DELETE") {
+    const existing = getWorkspace(workspaceId);
+    if (!existing) return error("Workspace not found", 404);
+    if (existing.type === "sandbox") {
+      await killWorkspaceSandbox(existing);
+      forgetWorkspaceSandbox(workspaceId);
+    }
     if (!deleteWorkspace(workspaceId)) return error("Workspace not found", 404);
     return new Response(null, { status: 204 });
   }

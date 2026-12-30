@@ -177,7 +177,13 @@ export async function handleSettingsRoutes(request: Request, url: URL, path: str
   }
   if (path === "settings/assistant/detail" && request.method === "POST") {
     const body = await readJson<Assistant>(request);
-    const assistant = { ...defaultAssistant(), ...body, id: body.id || id() };
+    const rawAssistant = { ...defaultAssistant(), ...body, id: body.id || id() };
+    const assistantWorkspaceId =
+      typeof rawAssistant.workspaceId === "string" && rawAssistant.workspaceId.trim() ? rawAssistant.workspaceId.trim() : null;
+    const assistantExtraWorkspaceIds = Array.isArray(rawAssistant.extraWorkspaceIds)
+      ? [...new Set(rawAssistant.extraWorkspaceIds.filter((value): value is string => typeof value === "string" && Boolean(value.trim())).map((value) => value.trim()))].filter((value) => value !== assistantWorkspaceId)
+      : [];
+    const assistant = { ...rawAssistant, workspaceId: assistantWorkspaceId, extraWorkspaceIds: assistantExtraWorkspaceIds };
     updateSettings({
       ...state.settings,
       assistantId: assistant.id,
@@ -1009,6 +1015,7 @@ ${outcome.serverName ? `<p>${esc(outcome.serverName)}</p>` : ""}
       // 快速模型子功能开关:缺省不动现值(老前端/部分调用不回传布尔)。
       enableSuggestion: typeof body.enableSuggestion === "boolean" ? body.enableSuggestion : state.settings.enableSuggestion,
       titleGenerationEnabled: typeof body.titleGenerationEnabled === "boolean" ? body.titleGenerationEnabled : state.settings.titleGenerationEnabled,
+      enableToolAutoApproval: typeof body.enableToolAutoApproval === "boolean" ? body.enableToolAutoApproval : state.settings.enableToolAutoApproval,
       translateModeId: String(body.translateModeId ?? state.settings.translateModeId),
       imageGenerationModelId: String(body.imageGenerationModelId ?? state.settings.imageGenerationModelId),
       ocrModelId: String(body.ocrModelId ?? state.settings.ocrModelId),

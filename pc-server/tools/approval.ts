@@ -24,10 +24,9 @@ import {
 import { auditCommand } from "../workspace/command-audit";
 import { evaluateUserAuditCommand } from "../workspace/user-audit-rules";
 import { buildWorkspaceBoundarySnapshot } from "../workspace/boundary-snapshot";
-import { getWorkspace } from "../workspace";
+import { selectBoundWorkspace } from "../workspace/bound";
 import { sandboxBoundaryActive } from "../workspace/sandbox";
-
-type ConversationWorkspacePick = Pick<Conversation, "workspaceId" | "workspaceCwd">;
+type ConversationWorkspacePick = Pick<Conversation, "workspaceId" | "workspaceCwd" | "assistantId">;
 
 function parseArgsRecord(args: string): Record<string, JsonValue> {
   try {
@@ -53,33 +52,34 @@ function workspaceApprovalDecision(
   toolName: WorkspaceToolName,
   conversation: ConversationWorkspacePick | null | undefined,
   args?: string,
+  assistant?: Assistant | null,
 ): WorkspaceApprovalDecision {
-  // 工作区工具只在 workspaceId 非空的会话挂载；非工作区会话的残留调用在执行层被拒
-  // （workspace/runtime.ts 守卫），这里不挂审批。
-  const workspaceId = conversation?.workspaceId;
-  if (!workspaceId) return { pending: false };
-  const workspace = getWorkspace(workspaceId);
-  // 工作区记录丢失 → 按最严档处理（执行层同样会拒，pending 卡只是多一道门）。
-  const preset = workspace?.permissionPreset ?? "confirm_each";
-  if (args === undefined || !workspace) {
+  const assistantResolved = assistant ?? state.settings.assistants.find((item) => item.id === conversation?.assistantId) ?? null;
+  const hasBinding = Boolean(
+    conversation?.workspaceId || assistantResolved?.workspaceId || assistantResolved?.extraWorkspaceIds?.length,
+  );
+  if (!hasBinding) return { pending: false };
+  const parsed = args === undefined ? null : parseArgsRecord(args);
+  const selected = selectBoundWorkspace(conversation, assistantResolved, parsed?.workspace);
+  if (!selected.ok) return { pending: false };
+  const workspace = selected.entry.workspace;
+  const cwd = lexicalWorkspaceCwd(workspace.root, selected.entry.primary ? conversation?.workspaceCwd : null);
+  const preset = workspace.permissionPreset ?? "confirm_each";
+  if (args === undefined) {
     const pending = workspaceToolNeedsApproval(toolName, preset);
     return pending
       ? { pending: true, reasonCode: "preset_confirm_each" }
       : { pending: false };
   }
-  const reason = workspaceCallApprovalReason(toolName, preset, parseArgsRecord(args), {
+  const reason = workspaceCallApprovalReason(toolName, preset, parsed ?? {}, {
     root: workspace.root,
-    cwd: lexicalWorkspaceCwd(workspace.root, conversation?.workspaceCwd),
+    cwd,
     // §6.7:技能库 pc-data/skills/ 免审批可写(AI 装/改技能不弹窗)。
     approvalExemptWritePrefixes: [skillsDir],
     // 实测边界生效时,区外写入批准了也会被操作系统拒绝——卡片直接说明,不装样子。
     sandboxBoundaryActive: sandboxBoundaryActive(),
   });
-  // 用户自定义规则 S4(plan-audit-upgrade §S4,求值在 workspace/user-audit-rules.ts):
-  //   deny  = forbidden 语义——不弹卡,执行层无条件抛错;
-  //   ask   = 强制弹卡(reasonCode=user_rule),即使命令本身免审;
-  //   allow = 只豁免档位/工作模式弹窗,永远压不过危险正则、分词危险与 unsupported(R1/R2)。
-  const bashCommand = toolName === "bash" ? String(parseArgsRecord(args).command ?? "") : "";
+  const bashCommand = toolName === "bash" ? String(parsed?.command ?? "") : "";
   const userVerdict = bashCommand ? evaluateUserAuditCommand(bashCommand) : null;
   if (userVerdict?.action === "allow") {
     const audit = auditCommand(bashCommand);
@@ -88,7 +88,6 @@ function workspaceApprovalDecision(
     }
   }
   if (reason === null) {
-    // 命令本身免审时,ask 规则仍能强制弹卡。
     if (userVerdict?.action === "ask") {
       return {
         pending: true,
@@ -99,13 +98,12 @@ function workspaceApprovalDecision(
     }
     return { pending: false };
   }
-  // confirm_each:档位本身要求逐项确认,没有额外缘由。
   if (preset === "confirm_each") {
     return { pending: true, reasonCode: "preset_confirm_each", ...(reason ? { reason } : {}) };
   }
-  const parsed = parseArgsRecord(args);
+  const parsedArgs = parsed ?? {};
   if (toolName === "bash") {
-    const command = String(parsed.command ?? "");
+    const command = String(parsedArgs.command ?? "");
     const rule = findDangerousCommandRule(command);
     if (rule) {
       return {
@@ -116,7 +114,6 @@ function workspaceApprovalDecision(
         ...(reason ? { reason } : {}),
       };
     }
-    // S1:真分词判定(plan-audit-upgrade §4)。解析不了/段级危险都挂审批,R2 红线。
     const audit = auditCommand(command);
     if (audit.parse === "unsupported") {
       return {
@@ -136,7 +133,6 @@ function workspaceApprovalDecision(
       };
     }
   }
-  // balanced 档走到这里的非 bash 分支只有区外写入(免审批前缀已在终局判定里排除)。
   return {
     pending: true,
     reasonCode: "outside_workspace_write",
@@ -159,13 +155,15 @@ function observeWorkspaceApproval(
   args: string | undefined,
   decision: WorkspaceApprovalDecision,
   observation: ToolApprovalObservation | undefined,
+  assistant?: Assistant | null,
 ): void {
   if (!decision.pending || !observation?.toolCallId || !observation.observer) return;
-  const workspaceId = conversation?.workspaceId;
-  if (!workspaceId) return;
-  const workspace = getWorkspace(workspaceId);
-  if (!workspace) return;
-  const cwd = lexicalWorkspaceCwd(workspace.root, conversation?.workspaceCwd);
+  const parsed = parseArgsRecord(args ?? "{}");
+  const assistantResolved = assistant ?? state.settings.assistants.find((item) => item.id === conversation?.assistantId) ?? null;
+  const selected = selectBoundWorkspace(conversation, assistantResolved, parsed.workspace);
+  if (!selected.ok) return;
+  const workspace = selected.entry.workspace;
+  const cwd = lexicalWorkspaceCwd(workspace.root, selected.entry.primary ? conversation?.workspaceCwd : null);
   const snapshot = buildWorkspaceBoundarySnapshot(
     workspace,
     cwd,
@@ -178,7 +176,7 @@ function observeWorkspaceApproval(
     toolName,
     stage: "approval",
     access: workspaceToolAccess(toolName),
-    targetScope: workspaceCallTargetScope(toolName, parseArgsRecord(args ?? "{}"), {
+    targetScope: workspaceCallTargetScope(toolName, parsed, {
       root: workspace.root,
       cwd,
     }),
@@ -264,7 +262,7 @@ export function toolNeedsApproval(
   if (!toolName) return false;
   if (toolName === "ask_user") return true;
   if (isWorkspaceToolName(toolName)) {
-    return workspaceApprovalDecision(toolName, conversation, args).pending;
+    return workspaceApprovalDecision(toolName, conversation, args, assistant).pending;
   }
   if (!toolName.startsWith("mcp__")) return false;
   const selected = new Set(getStringArray(assistant.mcpServers));
@@ -291,9 +289,9 @@ export function initialApprovalState(
   observation?: ToolApprovalObservation,
 ): ToolApprovalState {
   if (isWorkspaceToolName(toolName)) {
-    const decision = workspaceApprovalDecision(toolName, conversation, args);
+    const decision = workspaceApprovalDecision(toolName, conversation, args, assistant);
     if (!decision.pending) return { type: "auto" };
-    observeWorkspaceApproval(toolName, conversation, args, decision, observation);
+    observeWorkspaceApproval(toolName, conversation, args, decision, observation, assistant);
     return pendingApprovalState(decision);
   }
   if (toolNeedsApproval(toolName, assistant, conversation)) {

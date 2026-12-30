@@ -17,6 +17,8 @@ import { SshInputError } from "../ssh/errors";
 import { scheduleThrottledSaveState, state } from "../persistence/json-store";
 import { reportError } from "../observability/app-errors";
 
+import { normalizeSandboxConfig, sandboxConfigFromRow, serializeSandboxConfig } from "./sandbox/config";
+import type { SandboxConnectionConfig, SandboxInput } from "./sandbox/config";
 const WORKSPACE_NAME_MAX = 80;
 
 // ----- 表结构(幂等,懒建) -----
@@ -29,6 +31,7 @@ const ensuredDbs = new WeakSet<Database>();
 
 /** ssh 型绑定的两个引用列(2.x 起):老库懒迁移用 PRAGMA 探列名,不认运气。 */
 const SSH_BINDING_COLUMNS = ["ssh_device_id", "ssh_dir_id"] as const;
+const SANDBOX_COLUMNS = ["sandbox_config", "sandbox_id", "sandbox_revision"] as const;
 
 function columnNames(handle: Database, table: string): string[] {
   return (handle.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((column) => column.name);
@@ -48,6 +51,9 @@ function db(): Database {
         trusted_at        INTEGER,
         ssh_device_id     TEXT,
         ssh_dir_id        TEXT,
+        sandbox_config    TEXT,
+        sandbox_id        TEXT,
+        sandbox_revision  TEXT,
         create_at         INTEGER NOT NULL,
         update_at         INTEGER NOT NULL,
         last_access_at    INTEGER NOT NULL
@@ -57,6 +63,9 @@ function db(): Database {
     // 与"老库里全是 managed/folder 行"互不干扰(缺省 NULL,由 rowToWorkspace 收敛)。
     const existing = new Set(columnNames(handle, "pc_workspace"));
     for (const column of SSH_BINDING_COLUMNS) {
+      if (!existing.has(column)) handle.exec(`ALTER TABLE pc_workspace ADD COLUMN ${column} TEXT`);
+    }
+    for (const column of SANDBOX_COLUMNS) {
       if (!existing.has(column)) handle.exec(`ALTER TABLE pc_workspace ADD COLUMN ${column} TEXT`);
     }
     ensuredDbs.add(handle);
@@ -97,6 +106,7 @@ function managedRoot(workspaceId: string): string {
 function normalizeType(raw: string): WorkspaceType {
   if (raw === "folder") return "folder";
   if (raw === "ssh") return "ssh";
+  if (raw === "sandbox") return "sandbox";
   return "managed";
 }
 
@@ -113,9 +123,12 @@ function rowToWorkspace(row: PcWorkspaceRow): Workspace {
   // 派生不出来(设备删了/目录撤了)时退回落库的那份路径快照——它不再参与任何边界判定
   // (绑定断了工作区就不可用),只是让界面还能显示"这个工作区本来指向哪里"。
   const binding = type === "ssh" ? resolveSshBinding(sshDeviceId, sshDirId) : null;
+  const sandboxConfig = type === "sandbox" ? sandboxConfigFromRow(row.sandbox_config) : null;
   const root = type === "managed"
     ? managedRoot(row.id)
-    : binding?.target ? binding.target.root : row.root;
+    : type === "sandbox"
+      ? sandboxConfig?.workspaceDir || row.root || "/"
+      : binding?.target ? binding.target.root : row.root;
   return {
     id: row.id,
     name: row.name,
@@ -125,6 +138,9 @@ function rowToWorkspace(row: PcWorkspaceRow): Workspace {
     trustedAt: row.trusted_at ?? null,
     sshDeviceId: type === "ssh" ? sshDeviceId : null,
     sshDirId: type === "ssh" ? sshDirId : null,
+    sandboxConfig,
+    sandboxId: type === "sandbox" ? (row.sandbox_id ?? null) : null,
+    sandboxRevision: type === "sandbox" ? (row.sandbox_revision ?? null) : null,
     createAt: row.create_at,
     updateAt: row.update_at,
     lastAccessAt: row.last_access_at,
@@ -135,6 +151,9 @@ function rowToWorkspace(row: PcWorkspaceRow): Workspace {
  *  "看起来正常却一个工具都没有"的工作区。文案是英文——同一份字符串会进模型错误文案(runtime.ts)。 */
 export function workspaceUnavailableReasonOf(workspace: Workspace | null): string | null {
   if (!workspace) return null;
+  if (workspace.type === "sandbox") {
+    return workspace.sandboxConfig ? null : "the cloud sandbox configuration is incomplete";
+  }
   if (workspace.type !== "ssh") return null;
   return resolveSshBinding(workspace.sshDeviceId, workspace.sshDirId).reason;
 }
@@ -145,6 +164,9 @@ export function workspaceUnavailableReasonOf(workspace: Workspace | null): strin
 export function workspaceStatus(workspace: Workspace): WorkspaceStatus {
   if (workspace.type === "ssh") {
     return resolveSshBinding(workspace.sshDeviceId, workspace.sshDirId).reason ? "missing" : "ready";
+  }
+  if (workspace.type === "sandbox") {
+    return workspace.sandboxConfig ? "ready" : "missing";
   }
   try {
     return statSync(workspace.root).isDirectory() ? "ready" : "missing";
@@ -270,6 +292,7 @@ export function createWorkspace(input: {
   root?: unknown;
   sshDeviceId?: unknown;
   sshDirId?: unknown;
+  sandbox?: unknown;
 }): Workspace {
   const now = Date.now();
   const workspaceId = newId();
@@ -278,6 +301,7 @@ export function createWorkspace(input: {
   let sshDirId: string | null = null;
   let trustedAt: number | null = now; // managed 型创建即信任(§3.3)
   let fallbackName = nextManagedWorkspaceName();
+  let sandboxConfig: SandboxConnectionConfig | null = null;
   if (input.type === "folder") {
     root = validateFolderRoot(input.root);
     // 工作区 ↔ 文件夹 1:1 不变式(2.0.0 内测反馈):同一目录重复"创建"= 打开既有
@@ -308,6 +332,12 @@ export function createWorkspace(input: {
     // 密钥」两个显式动作表达过,工作区绑定不该再弹第三次(详见 ssh/workspace-binding.ts 头注)。
     fallbackName = root.split("/").filter(Boolean).pop() || target.label;
   }
+  if (input.type === "sandbox") {
+    sandboxConfig = normalizeSandboxConfig((input.sandbox ?? {}) as SandboxInput);
+    root = sandboxConfig.workspaceDir;
+    trustedAt = now;
+    fallbackName = "云沙箱";
+  }
   // 默认档位(权限档位改版):一律"默认权限"(balanced);但记住用户上一次的显式选择——
   // 上次切到"完全访问"的用户,新建工作区也从"完全访问"起步。folder 型的风险由信任门把守。
   // state 在启动装载前为 undefined(单测常见),此时按无记忆处理(normalizePreset 回退 balanced)。
@@ -318,8 +348,12 @@ export function createWorkspace(input: {
   if (input.type === "managed") mkdirSync(managedRoot(workspaceId), { recursive: true });
 
   db().prepare(
-    "INSERT INTO pc_workspace (id, name, type, root, permission_preset, trusted_at, ssh_device_id, ssh_dir_id, create_at, update_at, last_access_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(workspaceId, name, input.type, input.type === "managed" ? "" : root, preset, trustedAt, sshDeviceId, sshDirId, now, now, now);
+    "INSERT INTO pc_workspace (id, name, type, root, permission_preset, trusted_at, ssh_device_id, ssh_dir_id, sandbox_config, sandbox_id, sandbox_revision, create_at, update_at, last_access_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    workspaceId, name, input.type, input.type === "managed" ? "" : root, preset, trustedAt, sshDeviceId, sshDirId,
+    sandboxConfig ? serializeSandboxConfig(sandboxConfig) : null, null, sandboxConfig ? sandboxConfig.revision : null,
+    now, now, now,
+  );
   const created = getWorkspace(workspaceId);
   if (!created) throw new Error("workspace insert failed");
   return created;
@@ -335,7 +369,7 @@ export function createWorkspace(input: {
  * 那道门拦的是用户手输的任意本机路径,两者的风险来源不同(见 ssh/workspace-binding.ts 头注)。 */
 export function updateWorkspace(
   workspaceId: string,
-  patch: { name?: unknown; permissionPreset?: unknown; root?: unknown; sshDeviceId?: unknown; sshDirId?: unknown },
+  patch: { name?: unknown; permissionPreset?: unknown; root?: unknown; sshDeviceId?: unknown; sshDirId?: unknown; sandbox?: unknown },
 ): Workspace | null {
   const existing = getWorkspace(workspaceId);
   if (!existing) return null;
@@ -357,6 +391,9 @@ export function updateWorkspace(
   let trustedAt = existing.trustedAt;
   let sshDeviceId = existing.type === "ssh" ? existing.sshDeviceId : null;
   let sshDirId = existing.type === "ssh" ? existing.sshDirId : null;
+  let sandboxConfig = existing.type === "sandbox" ? existing.sandboxConfig ?? null : null;
+  let sandboxId = existing.type === "sandbox" ? existing.sandboxId ?? null : null;
+  let sandboxRevision = existing.type === "sandbox" ? existing.sandboxRevision ?? null : null;
   if (patch.root !== undefined) {
     if (existing.type !== "folder") throw new Error("仅 folder 型工作区可重新绑定目录");
     const newRoot = validateFolderRoot(patch.root);
@@ -381,11 +418,37 @@ export function updateWorkspace(
     // root 列是那份"本来指向哪里"的显示快照,换绑必须同步——否则绑定失效态会指着旧路径。
     root = target.root;
   }
-  db().prepare("UPDATE pc_workspace SET name = ?, permission_preset = ?, root = ?, trusted_at = ?, ssh_device_id = ?, ssh_dir_id = ?, update_at = ? WHERE id = ?")
-    .run(name, preset, root, trustedAt, sshDeviceId, sshDirId, Date.now(), workspaceId);
+  if (patch.sandbox !== undefined) {
+    if (existing.type !== "sandbox") throw new Error("仅云沙箱工作区可修改沙箱配置");
+    // DTO 脱敏后前端编辑表单不会拿到已存 apiKey:留空即沿用旧密钥,避免保存时误报必填/清空密钥。
+    let input = patch.sandbox as SandboxInput;
+    if (patch.sandbox && typeof patch.sandbox === "object") {
+      const raw = patch.sandbox as Record<string, unknown>;
+      const key = typeof raw.apiKey === "string" ? raw.apiKey.trim() : "";
+      if (!key && existing.sandboxConfig?.apiKey) input = { ...raw, apiKey: existing.sandboxConfig.apiKey } as SandboxInput;
+    }
+    const next = normalizeSandboxConfig(input);
+    if (next.revision !== sandboxConfig?.revision) {
+      // 配置变更 = 旧沙箱失效:清掉 sandboxId,下次访问按新配置重新创建(旧沙箱由 UI/删除路径清理)。
+      sandboxConfig = next;
+      root = next.workspaceDir;
+      sandboxId = null;
+      sandboxRevision = null;
+    } else {
+      sandboxConfig = next;
+      root = next.workspaceDir;
+    }
+  }
+  db().prepare("UPDATE pc_workspace SET name = ?, permission_preset = ?, root = ?, trusted_at = ?, ssh_device_id = ?, ssh_dir_id = ?, sandbox_config = ?, sandbox_id = ?, sandbox_revision = ?, update_at = ? WHERE id = ?")
+    .run(name, preset, root, trustedAt, sshDeviceId, sshDirId, sandboxConfig ? serializeSandboxConfig(sandboxConfig) : null, sandboxId, sandboxRevision, Date.now(), workspaceId);
   return getWorkspace(workspaceId);
 }
 
+/** 更新云沙箱工作区当前的远端 sandbox id 与创建时的配置 revision。 */
+export function setWorkspaceSandboxState(workspaceId: string, sandboxId: string | null, revision: string | null): void {
+  db().prepare("UPDATE pc_workspace SET sandbox_id = ?, sandbox_revision = ?, update_at = ? WHERE id = ?")
+    .run(sandboxId, revision, Date.now(), workspaceId);
+}
 /** 信任门确认(§3.3,folder 型)。managed 型创建即信任,重复调用幂等。 */
 export function trustWorkspace(workspaceId: string): Workspace | null {
   const existing = getWorkspace(workspaceId);

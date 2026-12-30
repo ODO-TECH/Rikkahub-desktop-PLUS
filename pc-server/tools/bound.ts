@@ -1,7 +1,8 @@
 // tools/bound.ts — 绑定当前全局 state 的工具聚合器（把 definitions 的纯函数与运行时设置绑定）
 // 纪律：纯搬迁自 server.ts（阶段 5.3d），行为不变。不进 tools/index.ts barrel（与 core 同名）。
 
-import type { Assistant, Model } from "../foundation/types";
+import type { Assistant, Conversation, Model } from "../foundation/types";
+import { conversationHasLongDocuments, openAiReadDocumentTool } from "../inference-engine/document-preview";
 import { shouldUseExternalWebSearch } from "../inference-engine/message-builder";
 import { state } from "../persistence/json-store";
 import { memoryExperimentFeature } from "../memory/experiment/gate";
@@ -63,7 +64,7 @@ export function openAiPlanTool() {
  *  pi-engine/workspace-tools 承载),不可用时旧挂载本就返回空,两头皆死代码。
  *  model 用于防双搜门控(见 openAiSearchTools):调用方在聊天引擎各装配点都能拿到
  *  picked.model/modelItem,务必传入以启用外挂让位;缺省则退化为只看全局开关。 */
-export function conversationFunctionTools(assistant: Assistant, model?: Model | null) {
+export function conversationFunctionTools(assistant: Assistant, model?: Model | null, conversation?: Conversation | null) {
   return [
     ...openAiSearchTools(model),
     ...openAiLocalTools(assistant),
@@ -71,5 +72,6 @@ export function conversationFunctionTools(assistant: Assistant, model?: Model | 
     ...openAiMcpTools(assistant),
     ...openAiSubagentTool(),
     ...openAiPlanTool(),
+    ...(conversation && conversationHasLongDocuments(conversation) ? [openAiReadDocumentTool()] : []),
   ];
 }

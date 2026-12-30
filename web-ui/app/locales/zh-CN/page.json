@@ -352,7 +352,12 @@
       "ssh_hint": "绑定「拓展 › SSH」里已授权的远程目录",
       "ssh_dialog_desc": "工作区只引用「拓展 › SSH」里登记好的一条授权目录：主机、端口和凭据都在那里管理，这里改不了。",
       "ssh_name_label": "工作区名称（可留空）",
-      "ssh_name_placeholder": "留空则使用远程目录名"
+      "ssh_name_placeholder": "留空则使用远程目录名",
+      "sandbox": "云沙箱",
+      "sandbox_hint": "在远端隔离容器中运行工具与命令",
+      "sandbox_dialog_desc": "连接 E2B 或千问 AI 平台的云沙箱模板。首次使用工作区时才会创建沙箱实例并计费。",
+      "sandbox_name_label": "工作区名称（可留空）",
+      "sandbox_name_placeholder": "留空则使用云沙箱名称"
     },
     "ssh": {
       "binding_label": "远程绑定",
@@ -366,6 +371,28 @@
       "capability_hint": "远程工作区只有 read 与 bash 两个工具：AI 能读取边界内的文件，并以 SSH 用户的身份执行命令；改文件要靠 bash（与移动端一致，没有写入/编辑工具）。命令不受目录边界约束，请只绑定你真的打算交给 AI 的目录。",
       "missing_title": "远程绑定已失效",
       "missing_desc": "这台设备或这条授权目录已经不在了，AI 暂时无法使用该工作区。会话原样保留，重新绑定一条授权目录即可继续使用。"
+    },
+    "sandbox": {
+      "binding_label": "云沙箱连接",
+      "missing_hint": "云沙箱连接信息无效或已缺失，可更新配置后保存",
+      "dialect": "服务商",
+      "dialect_qwen": "千问 AI 平台",
+      "template": "沙箱模板",
+      "template_placeholder": "例如 base 或对应服务商的模板 ID",
+      "api_url": "API 地址",
+      "domain": "访问域名",
+      "api_key": "API Key",
+      "api_key_keep": "已保存，留空保持不变",
+      "api_key_placeholder": "输入 API Key",
+      "workspace_dir": "工作目录",
+      "idle_timeout": "闲置超时（秒）",
+      "auto_pause": "闲置后自动暂停",
+      "public_access": "开放公网端口",
+      "capability_hint": "云沙箱工作区通过远端沙箱执行工具与命令；文件面板与 AGENTS.md 编辑暂不支持。",
+      "test": "测试连接",
+      "testing": "测试中…",
+      "test_ok": "连接测试成功",
+      "test_failed": "连接测试失败"
     },
     "trust": {
       "title": "信任此文件夹？",

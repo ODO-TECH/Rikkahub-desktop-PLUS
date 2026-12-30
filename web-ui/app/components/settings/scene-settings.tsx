@@ -17,6 +17,7 @@ import {
   NotebookText,
   RefreshCw,
   Settings2,
+  ShieldCheck,
   Sparkles,
   TimerReset,
 } from "lucide-react";
@@ -192,6 +193,7 @@ export function SceneSettingsSection({
     chatAutoCompact: settings.chatAutoCompact === true,
     enableSuggestion: settings.enableSuggestion !== false,
     titleGenerationEnabled: settings.titleGenerationEnabled !== false,
+    enableToolAutoApproval: settings.enableToolAutoApproval !== false,
     promptOptimizePrompt: textValue(settings.promptOptimizePrompt),
     titlePrompt: textValue(settings.titlePrompt),
     translatePrompt: textValue(settings.translatePrompt),
@@ -315,6 +317,22 @@ export function SceneSettingsSection({
         action={<AutosaveStatusRow status={autosave.status} onRetry={() => void autosave.saveNow()} />}
       >
         <SettingsRows className="mt-2">
+          <SettingsRow
+            label={
+              <span className="flex items-center gap-2">
+                <ShieldCheck className="size-4 shrink-0 text-[var(--ds-icon)]" />
+                {t("settings:models.auto_approval_title")}
+              </span>
+            }
+            description={<span className="block pl-6">{t("settings:models.auto_approval_desc")}</span>}
+            control={
+              <Switch
+                checked={draft.enableToolAutoApproval}
+                onCheckedChange={(checked) => patchDraft({ enableToolAutoApproval: checked })}
+                aria-label={t("settings:models.auto_approval_title")}
+              />
+            }
+          />
           {/* === 上下文压缩:策略 + 预算 + 工具面 + 结果裁剪 === */}
           <SettingsRow
             label={

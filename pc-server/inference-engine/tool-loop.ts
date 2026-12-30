@@ -19,6 +19,8 @@
 // 其余仍为纯参数化差异(文案/编码格式等),不做无谓统一。
 import type { Assistant, Message, Provider } from "../foundation/types";
 import { initialApprovalState } from "../tools/approval";
+import { state } from "../persistence/json-store";
+import { reviewToolCall } from "./tool-approval-reviewer";
 import { toolExecutionErrorPayload } from "../tools/format";
 import { finishReasoningParts } from "./parts";
 import type { LoopDecision, StreamHooksWithSink, ToolCall, ToolDispatchContext, ToolResult } from "./events";
@@ -453,14 +455,34 @@ export async function runStreamingToolLoop(
         }),
       ] as const),
     );
+    // 自动审批:快速模型审核本批 pending 工具,安全则改判 auto_approved;失败/超时/关闭开关回落手动。
+    if (state.settings.enableToolAutoApproval !== false) {
+      await Promise.all(
+        result.toolCalls.map(async (call) => {
+          const current = approvalByCall.get(call.id);
+          if (!current || current.type !== "pending" || call.name === "ask_user" || !hooks.conversation) return;
+          const review = await reviewToolCall({
+            conversation: hooks.conversation,
+            assistant,
+            toolName: call.name,
+            argumentsText: call.arguments,
+            toolCallId: call.id,
+            signal,
+          });
+          if (review?.approved) approvalByCall.set(call.id, { type: "auto_approved", reason: review.reason });
+        }),
+      );
+    }
     const hasPendingInBatch = [...approvalByCall.values()].some((state) => state.type === "pending");
     // 流内建卡的 provider（Claude）在参数未到时用无参数下界建卡；终局若上调为
     // pending，把卡状态同步上去（只升不降，auto 卡才会被改写）。Google 的函数调用
     // 整体到达、建卡即终局，此处的重复 pending 同步幂等无害。
     if (adapter.toolCardsCreatedInStream && hooks.message) {
+      let approvalStateChanged = false;
       for (const call of result.toolCalls) {
         const finalState = approvalByCall.get(call.id)!;
-        if (finalState.type !== "pending") continue;
+        if (finalState.type !== "pending" && finalState.type !== "auto_approved") continue;
+        approvalStateChanged = true;
         if (hooks.sink) {
           hooks.sink({ kind: "tool_approval_updated", toolCallId: call.id, approvalState: finalState });
         } else {
@@ -471,7 +493,7 @@ export async function runStreamingToolLoop(
           });
         }
       }
-      if (hasPendingInBatch) touchStream(hooks);
+      if (hasPendingInBatch || approvalStateChanged) touchStream(hooks);
     }
     const dispatchCtx = toolCallContext(hooks);
     const toolResults: ExecutedToolResult[] = [];
@@ -566,4 +588,3 @@ export async function runStreamingToolLoop(
   }
   throw new Error(adapter.exhaustedError);
 }
-

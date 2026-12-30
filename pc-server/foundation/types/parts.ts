@@ -39,6 +39,8 @@ export type ToolApprovalState =
       ruleId?: string;
     }
   | { type: "approved" }
+  /** 自动审批:快速模型审核通过,reason 为审核理由(对齐安卓 auto_approved)。 */
+  | { type: "auto_approved"; reason: string }
   | { type: "denied"; reason: string }
   | { type: "answered"; answer: string };
 

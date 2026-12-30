@@ -24,7 +24,8 @@
 import { statSync } from "node:fs";
 import { estimateTokens } from "../foundation/utils";
 import { extractedTextPath, fallbackDocumentText, readExtractedTextSync } from "../files/index";
-import { documentPromptText, fileEntryFromApiUrl } from "./message-builder";
+import { fileEntryFromApiUrl } from "./message-builder";
+import { formatDocumentPromptText } from "./document-preview";
 
 const cache = new Map<string, number>();
 const CACHE_MAX = 512;
@@ -51,7 +52,7 @@ function computeDocumentTokens(fileName: string, url: string): number {
   // 与 contentPartsForApi 的 document 分支逐字同构:有全文走 documentPromptText,
   // 没有走 fallbackDocumentText。两处不允许各写一份,否则"发出去的"与"记账的"会漂移。
   const text = extracted
-    ? documentPromptText(fileName, extracted)
+    ? formatDocumentPromptText(fileName, extracted, entry)
     : fallbackDocumentText({ fileName, url, entry: entry ?? null });
   return estimateTokens(text);
 }

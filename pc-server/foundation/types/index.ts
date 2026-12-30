@@ -4,6 +4,7 @@
 import type { MediaGenerationProviderType, Settings } from "./settings";
 import type { MessagePart } from "./parts";
 import type { ToolBoundaryObserver } from "../tool-boundary";
+import type { SandboxConnectionConfig } from "../../workspace/sandbox/config";
 
 export * from "./parts";
 export * from "./dto";
@@ -222,6 +223,9 @@ export interface Assistant {
    *  `search_tools` 发现行,命中工具按会话登记、下一轮才携带 schema;核心工具常驻。
    *  可选字段:老数据/安卓导入缺省按 false,行为与引入前逐字一致。 */
   enableToolDiscovery?: boolean;
+  /** 工作区绑定(对齐安卓 Assistant.workspaceId/extraWorkspaceIds):主工作区 + 附加工作区(仅远程)。 */
+  workspaceId?: string | null;
+  extraWorkspaceIds?: string[];
 }
 
 /** 桌面端原生支持的 ASR 判别符。ASR 无注册表,这是「本端认识且能跑」的单源;
@@ -430,7 +434,7 @@ export interface Conversation {
  * - ssh      拓展 › SSH 里登记的一条「远程目录」授权(能力面对齐安卓端 SSH 工作区:
  *   只有 read + shell,没有 write/edit;见 workspace/runtime.ts 挂载矩阵)
  */
-export type WorkspaceType = "managed" | "folder" | "ssh";
+export type WorkspaceType = "managed" | "folder" | "ssh" | "sandbox";
 
 /** 审批档位(§3.2):read 恒免审;confirm_each=write/edit/bash 全审批;
  *  balanced=区内写免审、bash 审批;full_access=全免审——连危险命令静态拦截也跳过
@@ -462,6 +466,12 @@ export interface Workspace {
   createAt: number;
   updateAt: number;
   lastAccessAt: number;
+  /** sandbox 型:云沙箱连接配置(非 sandbox 恒为 null)。 */
+  sandboxConfig?: SandboxConnectionConfig | null;
+  /** sandbox 型:当前持有的远端沙箱 id(懒启动,首次工具调用/文件访问才创建)。 */
+  sandboxId?: string | null;
+  /** sandbox 型:创建当前 sandboxId 时对应的配置 revision。 */
+  sandboxRevision?: string | null;
 }
 
 export interface PcWorkspaceRow {
@@ -474,6 +484,10 @@ export interface PcWorkspaceRow {
   /** ssh 型绑定列(旧库经 ALTER TABLE 补列,非 ssh 行恒为 NULL)。 */
   ssh_device_id?: string | null;
   ssh_dir_id?: string | null;
+  /** sandbox 型配置/状态列(旧库经 ALTER TABLE 补列,非 sandbox 行恒为 NULL)。 */
+  sandbox_config?: string | null;
+  sandbox_id?: string | null;
+  sandbox_revision?: string | null;
   create_at: number;
   update_at: number;
   last_access_at: number;

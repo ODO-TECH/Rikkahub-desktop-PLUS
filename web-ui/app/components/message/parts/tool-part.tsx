@@ -18,6 +18,7 @@ import {
   MessageCircleQuestion,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Video,
   Wrench,
@@ -902,6 +903,9 @@ export function ToolPart({
   const memoryAction = getStringField(args, "action");
   const title = getToolTitle(tool.toolName, args, t);
   const isPending = tool.approvalState.type === "pending";
+  const isAutoApproved = tool.approvalState.type === "auto_approved";
+  const autoApprovedReason =
+    tool.approvalState.type === "auto_approved" ? (tool.approvalState.reason ?? "") : "";
   const isDenied = tool.approvalState.type === "denied";
   const deniedReason =
     tool.approvalState.type === "denied" ? (tool.approvalState.reason ?? "") : "";
@@ -932,6 +936,7 @@ export function ToolPart({
         getArrayField(outputContent, "items").length > 0)) ||
     (tool.toolName === TOOL_NAMES.SCRAPE_WEB && Boolean(getStringField(args, "url"))) ||
     isDenied ||
+    isAutoApproved ||
     mcpFailure !== null ||
     hasMediaOutput;
 
@@ -1039,6 +1044,11 @@ export function ToolPart({
                 </Button>
               </span>
             ) : null}
+            {isAutoApproved ? (
+              <span title={t("tool_part.auto_approved")} className="text-primary">
+                <ShieldCheck className="h-3.5 w-3.5" />
+              </span>
+            ) : null}
             {elapsedSeconds !== null ? <ElapsedBadge seconds={elapsedSeconds} running={loading} /> : null}
           </span>
         }
@@ -1085,6 +1095,14 @@ export function ToolPart({
                 {deniedReason
                   ? t("tool_part.denied_with_reason", { reason: deniedReason })
                   : t("tool_part.denied")}
+              </div>
+            )}
+
+            {isAutoApproved && (
+              <div className="text-muted-foreground text-xs">
+                {autoApprovedReason
+                  ? t("tool_part.review_reason", { reason: autoApprovedReason })
+                  : t("tool_part.auto_approved")}
               </div>
             )}
 

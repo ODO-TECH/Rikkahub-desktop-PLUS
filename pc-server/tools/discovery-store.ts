@@ -20,6 +20,7 @@ import {
 import { state } from "../persistence/json-store";
 import { getMcpToolOverride } from "./approval";
 import { conversationFunctionTools, openAiMcpTools } from "./bound";
+import { getConversation } from "../conversations";
 import {
   applyToolDiscovery,
   buildToolCatalogContext,
@@ -48,7 +49,8 @@ export function conversationToolsWithDiscovery(
   model: Model | null | undefined,
   conversationId: string | null | undefined,
 ): FunctionToolDeclaration[] {
-  const base = conversationFunctionTools(assistant, model) as unknown as FunctionToolDeclaration[];
+  const conversation = conversationId ? getConversation(conversationId) : undefined;
+  const base = conversationFunctionTools(assistant, model, conversation) as unknown as FunctionToolDeclaration[];
   if (!conversationId || !isToolDiscoveryEnabled(assistant)) return base;
   const pool = discoverableToolPool(base);
   const liveNames = new Set(pool.map((tool) => tool.name));

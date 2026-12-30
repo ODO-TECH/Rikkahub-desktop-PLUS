@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, Server, ShieldAlert, TriangleAlert } from "lucide-react";
+import { Cloud, FolderOpen, Server, ShieldAlert, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "~/components/ui/button";
@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
+import { Switch } from "~/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -338,6 +339,223 @@ export function CreateSshWorkspaceDialog({
           </div>
         </div>
         <DialogFooter>
+          <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
+            {t("workspace.create.cancel")}
+          </Button>
+          <Button type="button" disabled={!ready || submitting} onClick={() => void submit()}>
+            {t("workspace.create.confirm")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export interface SandboxDraft {
+  dialect: "E2B" | "QWEN";
+  apiUrl: string;
+  domain: string;
+  apiKey: string;
+  template: string;
+  workspaceDir: string;
+  idleTimeoutSeconds: number;
+  autoPause: boolean;
+  publicAccess: boolean;
+}
+
+export const DEFAULT_SANDBOX_DRAFT: SandboxDraft = {
+  dialect: "E2B",
+  apiUrl: "",
+  domain: "",
+  apiKey: "",
+  template: "",
+  workspaceDir: "/home/user",
+  idleTimeoutSeconds: 300,
+  autoPause: true,
+  publicAccess: false,
+};
+
+export function sandboxDraftFromWorkspace(workspace: WorkspaceDto): SandboxDraft {
+  const config = workspace.sandboxConfig;
+  if (!config) return { ...DEFAULT_SANDBOX_DRAFT };
+  return {
+    dialect: config.dialect,
+    apiUrl: config.apiUrl,
+    domain: config.domain,
+    apiKey: "",
+    template: config.template,
+    workspaceDir: config.workspaceDir,
+    idleTimeoutSeconds: config.idleTimeoutSeconds,
+    autoPause: config.autoPause,
+    publicAccess: config.publicAccess,
+  };
+}
+
+/** 云沙箱连接配置表单(创建与编辑共用)。apiKey 留空表示沿用已存密钥(仅编辑态)。 */
+export function SandboxFields({
+  value,
+  onChange,
+  disabled,
+  hasStoredKey,
+}: {
+  value: SandboxDraft;
+  onChange: (next: SandboxDraft) => void;
+  disabled?: boolean;
+  hasStoredKey?: boolean;
+}) {
+  const { t } = useTranslation("page");
+  const set = <K extends keyof SandboxDraft>(key: K, next: SandboxDraft[K]) => onChange({ ...value, [key]: next });
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label className="text-compact font-medium text-[var(--ds-text-secondary)]">{t("workspace.sandbox.dialect")}</label>
+          <Select value={value.dialect} disabled={disabled} onValueChange={(next) => set("dialect", next === "QWEN" ? "QWEN" : "E2B")}>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="E2B">E2B</SelectItem>
+              <SelectItem value="QWEN">{t("workspace.sandbox.dialect_qwen")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-compact font-medium text-[var(--ds-text-secondary)]">{t("workspace.sandbox.template")}</label>
+          <Input value={value.template} disabled={disabled} placeholder={t("workspace.sandbox.template_placeholder")} onChange={(event) => set("template", event.target.value)} />
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <label className="text-compact font-medium text-[var(--ds-text-secondary)]">{t("workspace.sandbox.api_url")}</label>
+        <Input value={value.apiUrl} disabled={disabled} placeholder="https://api.e2b.dev" className="font-mono text-compact" onChange={(event) => set("apiUrl", event.target.value)} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label className="text-compact font-medium text-[var(--ds-text-secondary)]">{t("workspace.sandbox.domain")}</label>
+          <Input value={value.domain} disabled={disabled} placeholder="e2b.app" className="font-mono text-compact" onChange={(event) => set("domain", event.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-compact font-medium text-[var(--ds-text-secondary)]">{t("workspace.sandbox.api_key")}</label>
+          <Input
+            type="password"
+            value={value.apiKey}
+            disabled={disabled}
+            placeholder={hasStoredKey ? t("workspace.sandbox.api_key_keep") : t("workspace.sandbox.api_key_placeholder")}
+            className="font-mono text-compact"
+            onChange={(event) => set("apiKey", event.target.value)}
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label className="text-compact font-medium text-[var(--ds-text-secondary)]">{t("workspace.sandbox.workspace_dir")}</label>
+          <Input value={value.workspaceDir} disabled={disabled} placeholder="/home/user" className="font-mono text-compact" onChange={(event) => set("workspaceDir", event.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-compact font-medium text-[var(--ds-text-secondary)]">{t("workspace.sandbox.idle_timeout")}</label>
+          <Input
+            type="number"
+            min={1}
+            value={value.idleTimeoutSeconds}
+            disabled={disabled}
+            onChange={(event) => set("idleTimeoutSeconds", Math.max(1, Number(event.target.value) || 1))}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-6">
+        <label className="flex items-center gap-2 text-compact">
+          <Switch checked={value.autoPause} disabled={disabled} onCheckedChange={(checked) => set("autoPause", checked)} />
+          {t("workspace.sandbox.auto_pause")}
+        </label>
+        <label className="flex items-center gap-2 text-compact">
+          <Switch checked={value.publicAccess} disabled={disabled} onCheckedChange={(checked) => set("publicAccess", checked)} />
+          {t("workspace.sandbox.public_access")}
+        </label>
+      </div>
+      <p className="text-xs text-muted-foreground">{t("workspace.sandbox.capability_hint")}</p>
+    </div>
+  );
+}
+
+export function CreateSandboxWorkspaceDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (workspace: WorkspaceDto) => void;
+}) {
+  const { t } = useTranslation("page");
+  const refresh = useWorkspaceStore((state) => state.refresh);
+  const [draft, setDraft] = React.useState<SandboxDraft>(DEFAULT_SANDBOX_DRAFT);
+  const [name, setName] = React.useState("");
+  const [submitting, setSubmitting] = React.useState(false);
+  const [testing, setTesting] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setDraft({ ...DEFAULT_SANDBOX_DRAFT });
+    setName("");
+  }, [open]);
+
+  const ready = !!draft.apiUrl.trim() && !!draft.domain.trim() && !!draft.apiKey.trim() && !!draft.template.trim();
+
+  const test = async () => {
+    if (!ready || testing) return;
+    setTesting(true);
+    try {
+      await api.post("workspaces/sandbox/verify", { sandbox: draft });
+      toast.success(t("workspace.sandbox.test_ok"));
+    } catch (err) {
+      toast.error(extractErrorMessage(err, t("workspace.sandbox.test_failed")));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const submit = async () => {
+    if (!ready || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await api.post<{ workspace: WorkspaceDto }>("workspaces", {
+        type: "sandbox",
+        sandbox: draft,
+        ...(name.trim() ? { name: name.trim() } : {}),
+      });
+      await refresh();
+      onOpenChange(false);
+      onCreated(res.workspace);
+    } catch (err) {
+      toast.error(extractErrorMessage(err, t("workspace.create.failed")));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Cloud className="size-5" strokeWidth={1.75} />
+            {t("workspace.create.sandbox")}
+          </DialogTitle>
+          <DialogDescription>{t("workspace.create.sandbox_dialog_desc")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <SandboxFields value={draft} onChange={setDraft} disabled={submitting || testing} />
+          <div className="space-y-1.5">
+            <label className="text-compact font-medium text-[var(--ds-text-secondary)]">
+              {t("workspace.create.sandbox_name_label")}
+            </label>
+            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={t("workspace.create.sandbox_name_placeholder")} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" className="mr-auto" disabled={!ready || testing || submitting} onClick={() => void test()}>
+            {testing ? t("workspace.sandbox.testing") : t("workspace.sandbox.test")}
+          </Button>
           <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
             {t("workspace.create.cancel")}
           </Button>

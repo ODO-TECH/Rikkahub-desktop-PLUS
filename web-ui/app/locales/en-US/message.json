@@ -133,6 +133,8 @@
     "plan_update_named": "Updated plan “{{title}}” {{done}}/{{total}}",
     "denied": "Denied",
     "denied_with_reason": "Denied: {{reason}}",
+    "auto_approved": "Auto-approved by the fast model",
+    "review_reason": "Auto-review: {{reason}}",
     "mcp_failed_auth_expired": "{{server}} authorization expired — re-authorize it in Settings",
     "mcp_failed_config_error": "{{server}} address is misconfigured",
     "mcp_failed_server_unavailable": "{{server}} is persistently unreachable",

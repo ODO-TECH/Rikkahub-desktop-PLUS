@@ -12,10 +12,11 @@
 // 纪律:零 pi 导入(消费方各自持有引擎侧 ToolDefinition 类型),也不碰 parts/SQLite/SSE
 // ——sink 事件由应用器统一落地。
 
-import type { ToolApprovalState } from "../foundation/types";
+import type { Assistant, Conversation, ToolApprovalState } from "../foundation/types";
 import type { GenerationEventSink } from "./events";
 import { waitForToolApproval } from "./approval-gate";
 import { awaitingApproval } from "../conversations/generation-state";
+import { reviewToolCall } from "./tool-approval-reviewer";
 
 export interface ApprovalFlowContext {
   conversationId: string;
@@ -28,6 +29,11 @@ export interface ApprovalFlowContext {
   /** 审批作用域(缺省 = conversationId)。子智能体各领自己的 scope,收尾清扫互不
    *  波及;卡与等待者仍挂在父会话上,前端/API 无感。 */
   approvalScope?: string;
+  /** 自动审批(快速模型审核)所需上下文:会话、助手与待审参数。 */
+  conversation?: Conversation;
+  assistant?: Assistant;
+  argumentsText?: string;
+  toolDescription?: string;
 }
 
 /** 离开等待态时注销注册表。并发子审批(子智能体)共用会话键:只有条目属于本次
@@ -46,6 +52,26 @@ function releaseAwaiting(conversationId: string, toolCallId: string) {
 export async function gateToolApproval(approval: ToolApprovalState, ctx: ApprovalFlowContext): Promise<boolean> {
   if (approval.type !== "pending") return false;
   const approvalScope = ctx.approvalScope ?? ctx.conversationId;
+  // 自动审批:快速模型审核安全则直接放行,不挂 waiting。失败/超时/关闭开关回落手动审批。
+  if (ctx.conversation && ctx.toolName && ctx.toolName !== "ask_user" && ctx.argumentsText !== undefined) {
+    const review = await reviewToolCall({
+      conversation: ctx.conversation,
+      assistant: ctx.assistant,
+      toolName: ctx.toolName,
+      toolDescription: ctx.toolDescription,
+      argumentsText: ctx.argumentsText,
+      toolCallId: ctx.toolCallId,
+      signal: ctx.signal,
+    });
+    if (review?.approved) {
+      ctx.sink({
+        kind: "tool_approval_updated",
+        toolCallId: ctx.toolCallId,
+        approvalState: { type: "auto_approved", reason: review.reason },
+      });
+      return false;
+    }
+  }
   ctx.sink({ kind: "tool_approval_updated", toolCallId: ctx.toolCallId, approvalState: approval });
   // 域4-1:等待期间注册会话级"等待审批"态——SSE 重连快照据此恢复琥珀态点,桌面
   // 通知据此知道"哪个会话在等用户"。engine_status 帧由协调器 sink 直通 SSE 状态条;

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { Folder, FolderOpen, FolderSearch, MessageSquare, Pencil, Plus, Server, Trash2, TriangleAlert } from "lucide-react";
+import { Cloud, Folder, FolderOpen, FolderSearch, MessageSquare, Pencil, Plus, Server, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "~/components/ui/button";
@@ -26,10 +26,14 @@ import { extractErrorMessage } from "~/lib/error";
 import { confirmDialog } from "~/stores/confirm-store";
 import {
   CreateFolderWorkspaceDialog,
+  CreateSandboxWorkspaceDialog,
   CreateSshWorkspaceDialog,
+  SandboxFields,
   SshBindingFields,
   WorkspaceTrustDialog,
+  sandboxDraftFromWorkspace,
   useSshDeviceOptions,
+  type SandboxDraft,
 } from "~/components/workspace/workspace-create-dialogs";
 import api from "~/services/api";
 import { CHAT_CONTAINER, useContainerTabsStore, type ContainerKey } from "~/stores/container-tabs-store";
@@ -61,6 +65,7 @@ export function ContainerPlusMenu() {
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false);
   // B6-①c:SSH 工作区创建对话框(绑定「拓展 › SSH」里的一条授权目录)。
   const [sshDialogOpen, setSshDialogOpen] = React.useState(false);
+  const [sandboxDialogOpen, setSandboxDialogOpen] = React.useState(false);
   const sshOptions = useSshDeviceOptions();
   // 信任门目标 + 拒绝语义:创建流拒绝=删除记录;重开已有未信任工作区拒绝=仅关门。
   const [trustTarget, setTrustTarget] = React.useState<{ workspace: WorkspaceDto; fromCreate: boolean } | null>(null);
@@ -73,6 +78,7 @@ export function ContainerPlusMenu() {
   // B6-①c:ssh 型改的是绑定(设备/目录两个引用),不是路径——草稿同样初始=当前绑定。
   const [renameDeviceId, setRenameDeviceId] = React.useState("");
   const [renameDirId, setRenameDirId] = React.useState("");
+  const [renameSandbox, setRenameSandbox] = React.useState<SandboxDraft | null>(null);
 
   const createManagedWorkspace = React.useCallback(async () => {
     try {
@@ -141,6 +147,7 @@ export function ContainerPlusMenu() {
     setRenameRoot(workspace.root);
     setRenameDeviceId(workspace.sshDeviceId ?? "");
     setRenameDirId(workspace.sshDirId ?? "");
+    setRenameSandbox(workspace.type === "sandbox" ? sandboxDraftFromWorkspace(workspace) : null);
     setRenameTarget(workspace);
   }, []);
 
@@ -168,7 +175,21 @@ export function ContainerPlusMenu() {
       (renameDeviceId !== renameTarget.sshDeviceId || renameDirId !== renameTarget.sshDirId);
     const nameChanged = !!name && name !== renameTarget.name;
     const rootChanged = renameTarget.type === "folder" && !!root && root !== renameTarget.root;
-    if (!nameChanged && !rootChanged && !bindingChanged) {
+    const existingSandbox = renameTarget.type === "sandbox" ? renameTarget.sandboxConfig : null;
+    const sandboxChanged =
+      renameTarget.type === "sandbox" &&
+      !!renameSandbox &&
+      (!existingSandbox ||
+        renameSandbox.dialect !== existingSandbox.dialect ||
+        renameSandbox.apiUrl.trim() !== existingSandbox.apiUrl ||
+        renameSandbox.domain.trim() !== existingSandbox.domain ||
+        renameSandbox.template.trim() !== existingSandbox.template ||
+        renameSandbox.workspaceDir.trim() !== existingSandbox.workspaceDir ||
+        renameSandbox.idleTimeoutSeconds !== existingSandbox.idleTimeoutSeconds ||
+        renameSandbox.autoPause !== existingSandbox.autoPause ||
+        renameSandbox.publicAccess !== existingSandbox.publicAccess ||
+        !!renameSandbox.apiKey.trim());
+    if (!nameChanged && !rootChanged && !bindingChanged && !sandboxChanged) {
       setRenameTarget(null);
       return;
     }
@@ -178,17 +199,18 @@ export function ContainerPlusMenu() {
         ...(nameChanged ? { name } : {}),
         ...(rootChanged ? { root } : {}),
         ...(bindingChanged ? { sshDeviceId: renameDeviceId, sshDirId: renameDirId } : {}),
+        ...(sandboxChanged && renameSandbox ? { sandbox: renameSandbox } : {}),
       });
       await refresh();
       setRenameTarget(null);
     } catch (err) {
       // extractErrorMessage 而非 err.message:换绑失败带 errorCode(ssh.binding_*),
       // 直接抛 message 会把后端的英文原因原样糊在中文界面上。
-      toast.error(extractErrorMessage(err, t(rootChanged || bindingChanged ? "workspace.menu.rebind_failed" : "workspace.menu.rename_failed")));
+      toast.error(extractErrorMessage(err, t(rootChanged || bindingChanged || sandboxChanged ? "workspace.menu.rebind_failed" : "workspace.menu.rename_failed")));
     } finally {
       setRenameSaving(false);
     }
-  }, [refresh, renameTarget, renameValue, renameRoot, renameDeviceId, renameDirId, t]);
+  }, [refresh, renameTarget, renameValue, renameRoot, renameDeviceId, renameDirId, renameSandbox, t]);
 
   return (
     <>
@@ -208,7 +230,7 @@ export function ContainerPlusMenu() {
             <>
               <DropdownMenuLabel>{t("workspace.menu.existing")}</DropdownMenuLabel>
               {workspaces.map((workspace) => {
-                const WsIcon = workspace.type === "folder" ? FolderOpen : workspace.type === "ssh" ? Server : Folder;
+                const WsIcon = workspace.type === "folder" ? FolderOpen : workspace.type === "ssh" ? Server : workspace.type === "sandbox" ? Cloud : Folder;
                 return (
                   <DropdownMenuItem
                     key={workspace.id}
@@ -306,6 +328,15 @@ export function ContainerPlusMenu() {
               </div>
             </div>
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setSandboxDialogOpen(true)}>
+            <Cloud className="size-4" />
+            <div className="min-w-0">
+              <div className="text-sm">{t("workspace.create.sandbox")}</div>
+              <div className="truncate text-xs text-muted-foreground">
+                {t("workspace.create.sandbox_hint")}
+              </div>
+            </div>
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={openChatContainer}>
             <MessageSquare className="size-4" />
             <div className="min-w-0">
@@ -347,9 +378,30 @@ export function ContainerPlusMenu() {
             </div>
             <div className="space-y-1.5">
               <label className="text-compact font-medium text-[var(--ds-text-secondary)]">
-                {renameTarget?.type === "ssh" ? t("workspace.ssh.binding_label") : t("workspace.menu.path_label")}
+                {renameTarget?.type === "ssh"
+                  ? t("workspace.ssh.binding_label")
+                  : renameTarget?.type === "sandbox"
+                    ? t("workspace.sandbox.binding_label")
+                    : t("workspace.menu.path_label")}
               </label>
-              {renameTarget?.type === "folder" ? (
+              {renameTarget?.type === "sandbox" ? (
+                <div className="space-y-2">
+                  {renameTarget.status === "missing" ? (
+                    <div className="flex items-start gap-2 rounded-[var(--ds-radius-md)] bg-warning/10 px-3 py-2 text-xs text-warning">
+                      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" strokeWidth={2} />
+                      <span>{t("workspace.sandbox.missing_hint")}</span>
+                    </div>
+                  ) : null}
+                  {renameSandbox ? (
+                    <SandboxFields
+                      value={renameSandbox}
+                      onChange={setRenameSandbox}
+                      disabled={renameSaving}
+                      hasStoredKey={!!renameTarget.sandboxConfig?.apiKey}
+                    />
+                  ) : null}
+                </div>
+              ) : renameTarget?.type === "folder" ? (
                 <>
                   {/* B6-①b:folder 型路径可重绑。missing 态显示失效警告;改路径后提示需重新授权信任。 */}
                   {renameTarget.status === "missing" ? (
@@ -431,6 +483,14 @@ export function ContainerPlusMenu() {
       <CreateSshWorkspaceDialog
         open={sshDialogOpen}
         onOpenChange={setSshDialogOpen}
+        onCreated={(workspace) => {
+          useContainerTabsStore.getState().openContainer(workspace.id);
+          navigateToContainer(workspace.id, navigate);
+        }}
+      />
+      <CreateSandboxWorkspaceDialog
+        open={sandboxDialogOpen}
+        onOpenChange={setSandboxDialogOpen}
         onCreated={(workspace) => {
           useContainerTabsStore.getState().openContainer(workspace.id);
           navigateToContainer(workspace.id, navigate);

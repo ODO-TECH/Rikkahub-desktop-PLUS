@@ -352,7 +352,12 @@
       "ssh_hint": "Bind to a remote directory already authorized under Extensions › SSH",
       "ssh_dialog_desc": "The workspace only references one directory registered under Extensions › SSH — host, port and credentials live there and cannot be changed here.",
       "ssh_name_label": "Workspace name (optional)",
-      "ssh_name_placeholder": "Defaults to the remote directory name"
+      "ssh_name_placeholder": "Defaults to the remote directory name",
+      "sandbox": "Cloud sandbox",
+      "sandbox_hint": "Run tools and commands in an isolated remote container",
+      "sandbox_dialog_desc": "Connect an E2B or Qwen AI cloud sandbox template. A sandbox instance is created and billed only when the workspace is first used.",
+      "sandbox_name_label": "Workspace name (optional)",
+      "sandbox_name_placeholder": "Defaults to the cloud sandbox name"
     },
     "ssh": {
       "binding_label": "Remote binding",
@@ -366,6 +371,28 @@
       "capability_hint": "A remote workspace mounts only the read and bash tools: the AI can read files inside the boundary and run commands as the SSH user; editing files goes through bash (same as the mobile app — there are no write/edit tools). Commands are not confined to that directory, so only bind directories you really mean to hand over.",
       "missing_title": "Remote binding is unavailable",
       "missing_desc": "The device or authorized directory behind this workspace is gone, so the AI cannot use it right now. Your conversations are kept — bind another authorized directory and it works again."
+    },
+    "sandbox": {
+      "binding_label": "Cloud sandbox connection",
+      "missing_hint": "The cloud sandbox connection is invalid or missing — update the configuration and save.",
+      "dialect": "Provider",
+      "dialect_qwen": "Qwen AI platform",
+      "template": "Sandbox template",
+      "template_placeholder": "e.g. base or the provider's template ID",
+      "api_url": "API URL",
+      "domain": "Access domain",
+      "api_key": "API key",
+      "api_key_keep": "Saved — leave blank to keep",
+      "api_key_placeholder": "Enter API key",
+      "workspace_dir": "Working directory",
+      "idle_timeout": "Idle timeout (seconds)",
+      "auto_pause": "Auto-pause when idle",
+      "public_access": "Expose public ports",
+      "capability_hint": "Cloud sandbox workspaces run tools and commands in a remote sandbox; the file panel and AGENTS.md editing are not supported yet.",
+      "test": "Test connection",
+      "testing": "Testing…",
+      "test_ok": "Connection test succeeded",
+      "test_failed": "Connection test failed"
     },
     "trust": {
       "title": "Trust this folder?",

@@ -133,6 +133,8 @@
     "plan_update_named": "更新计划「{{title}}」 {{done}}/{{total}}",
     "denied": "已拒绝",
     "denied_with_reason": "已拒绝: {{reason}}",
+    "auto_approved": "由快速模型自动放行",
+    "review_reason": "自动审核：{{reason}}",
     "mcp_failed_auth_expired": "{{server}} 授权已过期，请在设置中重新授权",
     "mcp_failed_config_error": "{{server}} 地址配置有误",
     "mcp_failed_server_unavailable": "{{server}} 持续无响应",

@@ -59,6 +59,8 @@ export function defaultAssistant(): Assistant {
     allowConversationSystemPrompt: false,
     allowConversationPromptInjection: false,
     enableToolDiscovery: false,
+    workspaceId: null,
+    extraWorkspaceIds: [],
   };
 }
 

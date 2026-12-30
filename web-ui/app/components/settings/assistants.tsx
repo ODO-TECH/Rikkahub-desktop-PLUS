@@ -28,6 +28,7 @@ import { patchSettingsLocal, upsertById } from "~/lib/settings-patch";
 import { cn } from "~/lib/utils";
 import { AutosaveStatusRow } from "~/components/settings/autosave-status";
 import api from "~/services/api";
+import { useWorkspaceStore } from "~/stores/workspace-store";
 import { getSettingsParam } from "~/stores/settings-dialog-store";
 import type { AssistantProfile, ProviderModel, Settings } from "~/types";
 import {
@@ -343,6 +344,31 @@ function AssistantEditor({
   const { t } = useTranslation();
   const switchesId = React.useId();
   const advancedId = React.useId();
+  const workspaces = useWorkspaceStore((state) => state.workspaces);
+  const refreshWorkspaces = useWorkspaceStore((state) => state.refresh);
+  React.useEffect(() => {
+    void refreshWorkspaces();
+  }, [refreshWorkspaces]);
+  const primaryWorkspaceId =
+    typeof draft.workspaceId === "string" && draft.workspaceId ? draft.workspaceId : "__none__";
+  const primaryKnown =
+    primaryWorkspaceId === "__none__" || workspaces.some((workspace) => workspace.id === primaryWorkspaceId);
+  const extraWorkspaceIds = React.useMemo(
+    () =>
+      Array.isArray(draft.extraWorkspaceIds)
+        ? draft.extraWorkspaceIds.filter((id): id is string => typeof id === "string")
+        : [],
+    [draft.extraWorkspaceIds],
+  );
+  const remoteWorkspaces = workspaces.filter(
+    (workspace) => workspace.type === "ssh" || workspace.type === "sandbox",
+  );
+  const toggleExtraWorkspace = (id: string, checked: boolean) => {
+    const next = checked
+      ? [...extraWorkspaceIds.filter((item) => item !== id), id]
+      : extraWorkspaceIds.filter((item) => item !== id);
+    patchDraft({ extraWorkspaceIds: next });
+  };
 
   const messageTemplateValue =
     typeof draft.messageTemplate === "string" ? draft.messageTemplate : DEFAULT_MESSAGE_TEMPLATE;
@@ -572,6 +598,59 @@ function AssistantEditor({
             />
           </SettingsField>
         </SettingsGroup>
+
+        <SettingsGroup
+          title={t("settings:assistants.workspace_title")}
+          description={t("settings:assistants.workspace_desc")}
+        >
+          <SettingsRows>
+            <SettingsRow
+              label={t("settings:assistants.workspace_primary")}
+              description={t("settings:assistants.workspace_primary_desc")}
+              control={
+                <Select
+                  value={primaryKnown ? primaryWorkspaceId : "__none__"}
+                  onValueChange={(value) =>
+                    patchDraft({ workspaceId: value === "__none__" ? null : value })
+                  }
+                >
+                  <SelectTrigger className="w-64 max-w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">
+                      {t("settings:assistants.workspace_primary_none")}
+                    </SelectItem>
+                    {workspaces.map((workspace) => (
+                      <SelectItem key={workspace.id} value={workspace.id}>
+                        {workspace.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              }
+            />
+            {remoteWorkspaces.length === 0 ? (
+              <SettingsEmpty>{t("settings:assistants.workspace_extra_empty")}</SettingsEmpty>
+            ) : (
+              remoteWorkspaces.map((workspace) => (
+                <SettingsSwitchRow
+                  key={workspace.id}
+                  label={workspace.name}
+                  description={
+                    workspace.type === "sandbox"
+                      ? t("settings:assistants.workspace_extra_sandbox")
+                      : t("settings:assistants.workspace_extra_ssh")
+                  }
+                  checked={extraWorkspaceIds.includes(workspace.id)}
+                  disabled={workspace.id === primaryWorkspaceId}
+                  onCheckedChange={(checked) => toggleExtraWorkspace(workspace.id, checked)}
+                />
+              ))
+            )}
+          </SettingsRows>
+        </SettingsGroup>
+
 
         <SettingsGroup
           title={t("settings:assistants.switches_title")}

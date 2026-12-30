@@ -31,6 +31,7 @@ import {
 } from "../model-providers/request-dialect";
 import { fallbackDocumentText, readExtractedTextSync } from "../files/index";
 import { ensureExtractedTextAsync } from "../files/extraction";
+import { formatDocumentPromptText, documentPromptText } from "./document-preview";
 import { UNRESOLVED_TOOL_RESULT_TEXT, parseToolInput, toolArgumentsJson, toolResultTextForApi } from "../tools/format";
 import { state } from "../persistence/json-store";
 
@@ -56,14 +57,7 @@ export function parseDataUrl(url: string) {
 }
 
 
-export function documentPromptText(fileName: string, content: string) {
-  return `## user sent a file: ${fileName}
-<content>
-\`\`\`
-${content}
-\`\`\`
-</content>`;
-}
+export { documentPromptText };
 
 
 // issue6:对齐安卓 DocumentAsPromptTransformer(add(0, prompt))——文档全文排在消息
@@ -115,7 +109,7 @@ export function contentPartsForApi(parts: MessagePart[], targetModel?: Model) {
       result.push({
         type: "text",
         text: extractedText
-          ? documentPromptText(fileName, extractedText)
+          ? formatDocumentPromptText(fileName, extractedText, entry)
           : fallbackDocumentText({ fileName, url, entry: entry ?? null }),
       });
     } else if (part.type === "audio" || part.type === "video") {
@@ -212,7 +206,7 @@ export function claudeBlocksFromUiParts(parts: ToolOutputEntry[]) {
       blocks.push({
         type: "text",
         text: extractedText
-          ? documentPromptText(fileName, extractedText)
+          ? formatDocumentPromptText(fileName, extractedText, entry)
           : fallbackDocumentText({ fileName, url, entry: entry ?? null }),
       });
     }
@@ -870,7 +864,7 @@ export function responseApiDocumentPart(part: Record<string, JsonValue>) {
   const extractedText = entry ? readExtractedTextSync(entry).trim() : "";
   if (!extractedText && entry) ensureExtractedTextAsync(entry);
   return responseApiTextPart(
-    extractedText ? documentPromptText(fileName, extractedText) : fallbackDocumentText({ fileName, url, entry: entry ?? null }),
+    extractedText ? formatDocumentPromptText(fileName, extractedText, entry) : fallbackDocumentText({ fileName, url, entry: entry ?? null }),
     "user",
   );
 }
@@ -1134,5 +1128,4 @@ export function auxiliaryReasoningPayloadForProvider(providerItem: Provider, mod
   if (!level || !supportsAbility(modelItem, "REASONING")) return {};
   return reasoningPayloadForProvider(providerItem, modelItem, level);
 }
-
 

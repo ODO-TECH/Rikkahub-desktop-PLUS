@@ -138,6 +138,7 @@ export function defaultSettings(): Settings {
     // 行为不变;APP 备份带来的 enableSuggestion:false 以备份为准(parsedSettings 覆盖默认)。
     enableSuggestion: true,
     titleGenerationEnabled: true,
+    enableToolAutoApproval: true,
     translateModeId: DEFAULT_AUTO_MODEL_ID,
     translateThinkingBudget: 0,
     imageGenerationModelId: "",

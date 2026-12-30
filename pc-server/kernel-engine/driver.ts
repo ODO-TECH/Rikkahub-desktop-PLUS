@@ -14,6 +14,7 @@ import { hostCapabilities } from "./capabilities";
 import { runAppControl } from "./app-control";
 import type { Run } from "../../agent-kernel/src/types";
 import { openAiWorkspaceTools } from "../workspace/runtime";
+import { READ_DOCUMENT_TOOL_NAME, conversationHasLongDocuments, openAiReadDocumentTool } from "../inference-engine/document-preview";
 import { initialApprovalState } from "../tools/approval";
 import { gateToolApproval } from "../inference-engine/approval-flow";
 import { gateAskUser } from "../inference-engine/ask-user-flow";
@@ -79,7 +80,7 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
   const last=history.at(-1)?.role === "user" ? history.pop()! : {role:"user" as const,content:"请继续。",native:undefined};
   // Keep multimodal payload in the user message while using the kernel's text input API.
   const currentAssistant=()=>state.settings.assistants.find(a=>a.id===assistant.id) ?? assistant;
-  const declarationsFor=()=>[...hostCapabilities(agent,currentAssistant(),model),...(agent?openAiWorkspaceTools(conversation):[])];
+  const declarationsFor=()=>[...hostCapabilities(agent,currentAssistant(),model),...(agent?openAiWorkspaceTools(conversation,currentAssistant()):[]),...(conversationHasLongDocuments(conversation)?[openAiReadDocumentTool()]:[])];
   const declarations:any[]=declarationsFor();
   const unique=new Map(declarations.filter(d=>d.function?.name !== "subagent_dispatch").map(d=>[d.function.name,d.function]));
   const observations: LoopToolObservation[]=[];
@@ -91,11 +92,11 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
     // Actual host operations enter it only after approval has completed.
     orchestrator:true,
     // Unknown/MCP tools remain exclusive. Explicit file reads can overlap.
-    readOnly:["read","read_files","get_time_info"].includes(d.name),
+    readOnly:["read","read_files","get_time_info","read_document"].includes(d.name),
     async execute(args,context) {
       const callId=context.callId;
       const approval=initialApprovalState(d.name,currentAssistant(),conversation,JSON.stringify(args));
-      if(d.name !== "ask_user") await gateToolApproval(approval,{conversationId:conversation.id,toolCallId:callId,sink,signal:context.signal,toolName:d.name});
+      if(d.name !== "ask_user") await gateToolApproval(approval,{conversationId:conversation.id,toolCallId:callId,sink,signal:context.signal,toolName:d.name,conversation,assistant:currentAssistant(),argumentsText:JSON.stringify(args),toolDescription:d.description ?? ""});
       let output:any[];
       if(d.name === "ask_user") {
         const normalized=normalizeAskUserQuestions((args as any).questions);
@@ -107,8 +108,8 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
         if(context.runId !== rootId) throw new Error("App settings are managed by the main agent only");
         output=[{type:"text",text:JSON.stringify(await runAppControl(args as any,currentAssistant()))}];
       } else {
-        if(!agent && !hostCapabilities(false,currentAssistant(),model).some((t:any)=>t.function.name===d.name)) throw new Error("Tool is unavailable in chat mode");
-        output=(await toolScheduler.run(["read","read_files","get_time_info"].includes(d.name),context.signal,()=>ctx.executeTool({id:callId,type:"function",function:{name:d.name,arguments:JSON.stringify(args)}},{
+        if(!agent && d.name !== READ_DOCUMENT_TOOL_NAME && !hostCapabilities(false,currentAssistant(),model).some((t:any)=>t.function.name===d.name)) throw new Error("Tool is unavailable in chat mode");
+        output=(await toolScheduler.run(["read","read_files","get_time_info","read_document"].includes(d.name),context.signal,()=>ctx.executeTool({id:callId,type:"function",function:{name:d.name,arguments:JSON.stringify(args)}},{
           conversationId:conversation.id,conversationTitle:conversation.title,messageNodeId:ctx.target.node.id,
           signal:context.signal,userApproved:true,
         }))).output;

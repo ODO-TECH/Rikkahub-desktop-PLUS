@@ -10,6 +10,9 @@ export interface ModelConfig {
   // 该子功能跑不跑」:标题关 = 退回未配模型的行为(首条消息文本命名),建议关 = 不生成。
   enableSuggestion: boolean;
   titleGenerationEnabled: boolean;
+  // 自动审批(对齐安卓 enableToolAutoApproval,默认开):快速模型审核需要审批的工具调用,
+  // 安全的直接放行,其余仍走手动审批。开关缺省视为开(老 state 无此字段经默认回填)。
+  enableToolAutoApproval: boolean;
   translateModeId: string;
   imageGenerationModelId: string;
   ocrModelId: string;

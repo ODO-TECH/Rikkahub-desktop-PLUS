@@ -462,6 +462,10 @@
       "binding_host_key_unconfirmed": "这台服务器的主机密钥尚未确认——在「设置 › 拓展 › SSH」确认后才能使用该工作区。",
       "use_remote_file_routes": "远程工作区请用「SSH 文件」面板浏览，工作区文件面板只服务本机目录。",
       "agents_file_unsupported": "SSH 工作区不加载项目 AGENTS.md（与移动端一致），改了也不会影响模型。"
+    },
+    "sandbox": {
+      "files_unsupported": "云沙箱工作区暂不支持本机文件面板。",
+      "agents_file_unsupported": "云沙箱工作区不支持编辑项目 AGENTS.md。"
     }
   },
   "theme": {

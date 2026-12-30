@@ -462,6 +462,10 @@
       "binding_host_key_unconfirmed": "This server's host key has not been confirmed — confirm it under Settings › Extensions › SSH before using this workspace.",
       "use_remote_file_routes": "Remote workspaces are browsed in the SSH files panel; the workspace file panel only covers local folders.",
       "agents_file_unsupported": "SSH workspaces do not load a project AGENTS.md (same as the mobile app), so editing it would change nothing."
+    },
+    "sandbox": {
+      "files_unsupported": "Cloud sandbox workspaces do not support the local file panel yet.",
+      "agents_file_unsupported": "Cloud sandbox workspaces do not support editing a project AGENTS.md."
     }
   },
   "theme": {

@@ -16,6 +16,7 @@
 import { createWideReadOperations } from "../boundary";
 import { formatSize } from "../tools/truncate";
 import { createReadTool } from "../tools/read";
+import type { ReadOperations } from "../tools/read";
 import type {
   ToolImageContent,
   ToolTextContent,
@@ -58,6 +59,8 @@ export interface ReadFilesToolDetails {
 export interface ReadFilesToolOptions {
   /** S2 契约开关:开启时逐项套行号/revision/续读位;关闭时保持内核原文。 */
   readContract?: boolean;
+  /** 自定义读操作(云沙箱等远端工作区注入);缺省用本地宽权限读。 */
+  operations?: ReadOperations;
 }
 
 const READ_FILES_SCHEMA = {
@@ -115,7 +118,7 @@ export function createReadFilesTool(
   cwd: string,
   options?: ReadFilesToolOptions,
 ): WorkspaceToolDefinition<ReadFilesToolInput, ReadFilesToolDetails | undefined> {
-  const readTool = createReadTool(cwd, { operations: createWideReadOperations() });
+  const readTool = createReadTool(cwd, { operations: options?.operations ?? createWideReadOperations() });
   const readContract = options?.readContract === true;
   return {
     name: "read_files",
