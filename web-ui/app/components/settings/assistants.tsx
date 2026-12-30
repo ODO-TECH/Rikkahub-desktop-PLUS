@@ -360,10 +360,8 @@ function AssistantEditor({
         : [],
     [draft.extraWorkspaceIds],
   );
-  const extraWorkspaces = workspaces.filter(
-    (workspace) =>
-      workspace.type === "folder" || workspace.type === "ssh" || workspace.type === "sandbox",
-  );
+  // 所有工作区类型(含默认工作区 managed)都可作为附加工作区;主工作区自身在行内禁用。
+  const extraWorkspaces = workspaces;
   const toggleExtraWorkspace = (id: string, checked: boolean) => {
     const next = checked
       ? [...extraWorkspaceIds.filter((item) => item !== id), id]
@@ -643,7 +641,9 @@ function AssistantEditor({
                       ? t("settings:assistants.workspace_extra_sandbox")
                       : workspace.type === "ssh"
                         ? t("settings:assistants.workspace_extra_ssh")
-                        : t("settings:assistants.workspace_extra_folder")
+                        : workspace.type === "folder"
+                          ? t("settings:assistants.workspace_extra_folder")
+                          : t("settings:assistants.workspace_extra_managed")
                   }
                   checked={extraWorkspaceIds.includes(workspace.id)}
                   disabled={workspace.id === primaryWorkspaceId}

@@ -254,7 +254,7 @@ const VIRTUOSO_COMPONENTS = { Header: VirtuosoListPadding, Footer: VirtuosoListP
 // 关合竞态下会脱钩(点了没反应/关不掉),命令式补丁越堆越脆。
 const WORKBENCH_DEFAULT_WIDTH_PX = 420;
 // 最小宽度与左侧栏卡片一致(16rem = 256px),另加 16px 给分隔条(8)与右侧浮卡偏移(8):
-// 这样右栏卡片最窄时与左栏等宽;继续往右压窄就直接收起。
+// 这样右栏卡片最窄时与左栏等宽;拖拽到此宽度即停住,不会自动收起,只有显示/收起按钮能收起。
 const WORKBENCH_MIN_WIDTH_PX = 272;
 const WORKBENCH_MAX_WIDTH_RATIO = 0.6;
 const WORKBENCH_WIDTH_KEY = "workbench-width-px";
@@ -403,20 +403,9 @@ function WorkbenchSide({
     const maxWidth = maxPanelWidth;
     setDragging(true);
     handle.setPointerCapture(event.pointerId);
-    let collapsed = false;
     const onMove = (moveEvent: PointerEvent) => {
-      if (collapsed) return;
-      // 往左拖 = 变宽(右栏镜像),往右拖到底 = 收起。
-      const next = Math.min(maxWidth, Math.max(0, startWidth + (startX - moveEvent.clientX)));
-      if (next < WORKBENCH_MIN_WIDTH_PX) {
-        // 继续压缩越过最小宽度:立即收起并恢复拖拽前的宽度(不写入记忆)。
-        collapsed = true;
-        widthRef.current =
-          startWidth >= WORKBENCH_MIN_WIDTH_PX ? startWidth : WORKBENCH_DEFAULT_WIDTH_PX;
-        setWidth(widthRef.current);
-        onClose();
-        return;
-      }
+      // 往左拖 = 变宽(右栏镜像),往右拖到底只夹到最小宽度,不自动收起。
+      const next = Math.min(maxWidth, Math.max(WORKBENCH_MIN_WIDTH_PX, startWidth + (startX - moveEvent.clientX)));
       widthRef.current = next;
       setWidth(next);
     };
@@ -425,15 +414,6 @@ function WorkbenchSide({
       handle.removeEventListener("pointerup", finish);
       handle.removeEventListener("pointercancel", finish);
       setDragging(false);
-      if (collapsed) return;
-      if (widthRef.current < WORKBENCH_MIN_WIDTH_PX) {
-        // 收起是布局动作,不覆盖宽度记忆:下次打开仍是拖拽前的宽度。
-        widthRef.current =
-          startWidth >= WORKBENCH_MIN_WIDTH_PX ? startWidth : WORKBENCH_DEFAULT_WIDTH_PX;
-        setWidth(widthRef.current);
-        onClose();
-        return;
-      }
       saveWorkbenchWidth(widthRef.current);
     };
     handle.addEventListener("pointermove", onMove);

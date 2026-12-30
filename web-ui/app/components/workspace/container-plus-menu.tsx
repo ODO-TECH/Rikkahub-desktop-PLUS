@@ -27,6 +27,7 @@ import { confirmDialog } from "~/stores/confirm-store";
 import { openSettingsDialog } from "~/stores/settings-dialog-store";
 import {
   CreateFolderWorkspaceDialog,
+  CreateSandboxWorkspaceDialog,
   CreateSshWorkspaceDialog,
   SshBindingFields,
   WorkspaceTrustDialog,
@@ -62,6 +63,8 @@ export function ContainerPlusMenu() {
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false);
   // B6-①c:SSH 工作区创建对话框(绑定「拓展 › SSH」里的一条授权目录)。
   const [sshDialogOpen, setSshDialogOpen] = React.useState(false);
+  // 云沙箱工作区创建对话框(连接参数在「拓展管理 › 云沙箱」统一管理,这里只负责新建并打开)。
+  const [sandboxDialogOpen, setSandboxDialogOpen] = React.useState(false);
   const sshOptions = useSshDeviceOptions();
   // 信任门目标 + 拒绝语义:创建流拒绝=删除记录;重开已有未信任工作区拒绝=仅关门。
   const [trustTarget, setTrustTarget] = React.useState<{ workspace: WorkspaceDto; fromCreate: boolean } | null>(null);
@@ -237,7 +240,11 @@ export function ContainerPlusMenu() {
                         ) : null}
                       </span>
                       <span className="truncate text-mini leading-4 text-[var(--ds-text-tertiary)]">
-                        {workspace.type === "ssh" && workspace.sshTarget ? `${workspace.sshTarget} · ${workspace.root}` : workspace.root}
+                        {workspace.type === "ssh" && workspace.sshTarget
+                          ? `${workspace.sshTarget} · ${workspace.root}`
+                          : workspace.type === "sandbox" && workspace.sandboxConfig
+                            ? `${workspace.sandboxConfig.dialect} · ${workspace.sandboxConfig.template} · ${workspace.root}`
+                            : workspace.root}
                       </span>
                     </span>
                     <span
@@ -303,6 +310,15 @@ export function ContainerPlusMenu() {
               <div className="text-sm">{t("workspace.create.ssh")}</div>
               <div className="truncate text-xs text-muted-foreground">
                 {t("workspace.create.ssh_hint")}
+              </div>
+            </div>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setSandboxDialogOpen(true)}>
+            <Cloud className="size-4" />
+            <div className="min-w-0">
+              <div className="text-sm">{t("workspace.create.sandbox")}</div>
+              <div className="truncate text-xs text-muted-foreground">
+                {t("workspace.create.sandbox_hint")}
               </div>
             </div>
           </DropdownMenuItem>
@@ -458,6 +474,14 @@ export function ContainerPlusMenu() {
       <CreateSshWorkspaceDialog
         open={sshDialogOpen}
         onOpenChange={setSshDialogOpen}
+        onCreated={(workspace) => {
+          useContainerTabsStore.getState().openContainer(workspace.id);
+          navigateToContainer(workspace.id, navigate);
+        }}
+      />
+      <CreateSandboxWorkspaceDialog
+        open={sandboxDialogOpen}
+        onOpenChange={setSandboxDialogOpen}
         onCreated={(workspace) => {
           useContainerTabsStore.getState().openContainer(workspace.id);
           navigateToContainer(workspace.id, navigate);
