@@ -120,6 +120,7 @@ export const SETTINGS_NAV = [
       { id: "skills", labelKey: "settings:subnav.extensions.skills" },
       { id: "mcp", labelKey: "settings:subnav.extensions.mcp" },
       { id: "ssh", labelKey: "settings:subnav.extensions.ssh" },
+      { id: "sandbox", labelKey: "settings:subnav.extensions.sandbox" },
     ],
   },
 

@@ -392,7 +392,9 @@
       "test": "Test connection",
       "testing": "Testing…",
       "test_ok": "Connection test succeeded",
-      "test_failed": "Connection test failed"
+      "test_failed": "Connection test failed",
+      "manage_in_settings": "Cloud sandbox connection settings moved to Settings › Extensions › Cloud sandbox",
+      "open_settings": "Open extension settings"
     },
     "trust": {
       "title": "Trust this folder?",

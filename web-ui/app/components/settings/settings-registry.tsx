@@ -20,6 +20,7 @@ import { PromptInjectionSection } from "~/components/settings/extensions/injecti
 import { QuickMessagesSection } from "~/components/settings/extensions/quick-messages";
 import { SkillsSection } from "~/components/settings/extensions/skills";
 import { SshSection } from "~/components/settings/extensions/ssh";
+import { CloudSandboxSection } from "~/components/settings/extensions/sandbox";
 import { ImAccessSection } from "~/components/settings/im-access";
 import { InterfaceSection, ProfileSection } from "~/components/settings/general";
 import { PreferencesGeneralSection } from "~/components/settings/preferences-general";
@@ -113,6 +114,7 @@ export const SETTINGS_PAGES: Record<SettingsPageKey, React.ComponentType<Setting
   "extensions/skills": SkillsSection,
   "extensions/mcp": McpSection,
   "extensions/ssh": SshSection,
+  "extensions/sandbox": CloudSandboxSection,
   data: BackupSection,
   "experiments/memory": MemoryExperimentSection,
   "experiments/mood": MoodExperimentSection,
@@ -139,5 +141,6 @@ export const SETTINGS_DOCKED_PAGES: ReadonlySet<SettingsPageKey> = new Set([
   "extensions/injection",
   "extensions/quick",
   "extensions/ssh",
+  "extensions/sandbox",
   "speech/asr",
 ]);

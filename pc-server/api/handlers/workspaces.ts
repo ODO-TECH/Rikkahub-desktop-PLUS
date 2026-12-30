@@ -109,9 +109,18 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     return json({ shell: shellStatusPayload() });
   }
   if (path === "workspaces/sandbox/verify" && request.method === "POST") {
-    const body = await readJson<{ sandbox?: unknown }>(request);
+    const body = await readJson<{ sandbox?: unknown; workspaceId?: string }>(request);
     try {
-      const config = normalizeSandboxConfig((body.sandbox ?? {}) as Parameters<typeof normalizeSandboxConfig>[0]);
+      let draft = (body.sandbox ?? {}) as Record<string, unknown>;
+      // 编辑已有沙箱时表单拿不到已存密钥(DTO 脱敏),留空即沿用旧密钥再测试。
+      if (typeof body.workspaceId === "string" && body.workspaceId) {
+        const existing = getWorkspace(body.workspaceId);
+        const apiKey = typeof draft.apiKey === "string" ? draft.apiKey.trim() : "";
+        if (existing?.type === "sandbox" && existing.sandboxConfig && !apiKey) {
+          draft = { ...draft, apiKey: existing.sandboxConfig.apiKey };
+        }
+      }
+      const config = normalizeSandboxConfig(draft as Parameters<typeof normalizeSandboxConfig>[0]);
       await verifySandboxConfig(config);
       return json({ ok: true });
     } catch (err) {

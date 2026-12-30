@@ -171,7 +171,7 @@ export interface AssistantProfile {
   id: string;
   /** 多工作区绑定:主工作区(缺省不绑定)。 */
   workspaceId?: string | null;
-  /** 额外绑定的远程工作区(仅 ssh / sandbox)。 */
+  /** 额外绑定的工作区(本机目录 / ssh / sandbox)。 */
   extraWorkspaceIds?: string[];
   chatModelId?: string | null;
   reasoningLevel?: string | null;

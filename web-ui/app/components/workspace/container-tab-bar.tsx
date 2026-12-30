@@ -38,13 +38,11 @@ import { cn } from "~/lib/utils";
 import { extractErrorMessage } from "~/lib/error";
 import {
   CreateFolderWorkspaceDialog,
-  SandboxFields,
   SshBindingFields,
   WorkspaceTrustDialog,
-  sandboxDraftFromWorkspace,
   useSshDeviceOptions,
-  type SandboxDraft,
 } from "~/components/workspace/workspace-create-dialogs";
+import { openSettingsDialog } from "~/stores/settings-dialog-store";
 import api from "~/services/api";
 import {
   CHAT_CONTAINER,
@@ -135,7 +133,6 @@ export function ContainerTabBar({
   // B6-①c:ssh 型改的是绑定(设备/目录两个引用),不是路径。
   const [renameDeviceId, setRenameDeviceId] = React.useState("");
   const [renameDirId, setRenameDirId] = React.useState("");
-  const [renameSandbox, setRenameSandbox] = React.useState<SandboxDraft | null>(null);
   const sshOptions = useSshDeviceOptions();
 
   React.useEffect(() => {
@@ -239,21 +236,7 @@ export function ContainerTabBar({
       (renameDeviceId !== renameTarget.sshDeviceId || renameDirId !== renameTarget.sshDirId);
     const nameChanged = !!name && name !== renameTarget.name;
     const rootChanged = renameTarget.type === "folder" && !!root && root !== renameTarget.root;
-    const existingSandbox = renameTarget.type === "sandbox" ? renameTarget.sandboxConfig : null;
-    const sandboxChanged =
-      renameTarget.type === "sandbox" &&
-      !!renameSandbox &&
-      (!existingSandbox ||
-        renameSandbox.dialect !== existingSandbox.dialect ||
-        renameSandbox.apiUrl.trim() !== existingSandbox.apiUrl ||
-        renameSandbox.domain.trim() !== existingSandbox.domain ||
-        renameSandbox.template.trim() !== existingSandbox.template ||
-        renameSandbox.workspaceDir.trim() !== existingSandbox.workspaceDir ||
-        renameSandbox.idleTimeoutSeconds !== existingSandbox.idleTimeoutSeconds ||
-        renameSandbox.autoPause !== existingSandbox.autoPause ||
-        renameSandbox.publicAccess !== existingSandbox.publicAccess ||
-        !!renameSandbox.apiKey.trim());
-    if (!nameChanged && !rootChanged && !bindingChanged && !sandboxChanged) {
+    if (!nameChanged && !rootChanged && !bindingChanged) {
       setRenameTarget(null);
       return;
     }
@@ -263,16 +246,15 @@ export function ContainerTabBar({
         ...(nameChanged ? { name } : {}),
         ...(rootChanged ? { root } : {}),
         ...(bindingChanged ? { sshDeviceId: renameDeviceId, sshDirId: renameDirId } : {}),
-        ...(sandboxChanged && renameSandbox ? { sandbox: renameSandbox } : {}),
       });
       await refresh();
       setRenameTarget(null);
     } catch (err) {
-      toast.error(extractErrorMessage(err, t(rootChanged || bindingChanged || sandboxChanged ? "workspace.menu.rebind_failed" : "workspace.menu.rename_failed")));
+      toast.error(extractErrorMessage(err, t(rootChanged || bindingChanged ? "workspace.menu.rebind_failed" : "workspace.menu.rename_failed")));
     } finally {
       setRenameSaving(false);
     }
-  }, [refresh, renameTarget, renameValue, renameRoot, renameDeviceId, renameDirId, renameSandbox, t]);
+  }, [refresh, renameTarget, renameValue, renameRoot, renameDeviceId, renameDirId, t]);
 
   // B6-①b:打开编辑对话时同步名称与路径草稿(folder 型路径可重绑)。
   // B6-①c:ssh 型同步绑定草稿(缺失时留空串,下拉回到占位)。
@@ -281,7 +263,6 @@ export function ContainerTabBar({
     setRenameRoot(workspace.root);
     setRenameDeviceId(workspace.sshDeviceId ?? "");
     setRenameDirId(workspace.sshDirId ?? "");
-    setRenameSandbox(workspace.type === "sandbox" ? sandboxDraftFromWorkspace(workspace) : null);
     setRenameTarget(workspace);
   }, []);
 
@@ -488,14 +469,20 @@ export function ContainerTabBar({
                       <span>{t("workspace.sandbox.missing_hint")}</span>
                     </div>
                   ) : null}
-                  {renameSandbox ? (
-                    <SandboxFields
-                      value={renameSandbox}
-                      onChange={setRenameSandbox}
-                      disabled={renameSaving}
-                      hasStoredKey={!!renameTarget.sandboxConfig?.apiKey}
-                    />
-                  ) : null}
+                  <p className="text-xs text-muted-foreground">
+                    {t("workspace.sandbox.manage_in_settings")}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setRenameTarget(null);
+                      openSettingsDialog("?section=extensions&sub=sandbox");
+                    }}
+                  >
+                    {t("workspace.sandbox.open_settings")}
+                  </Button>
                 </div>
               ) : renameTarget?.type === "ssh" ? (
                 // B6-①c:ssh 型换绑 = 换一条「拓展 › SSH」里已授权的目录(1:1 冲突与不可用

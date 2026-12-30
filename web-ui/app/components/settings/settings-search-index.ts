@@ -91,6 +91,7 @@ const PAGE_KEYWORDS: Partial<Record<SettingsPageKey, string>> = {
   "extensions/injection": "injection",
   "extensions/quick": "quick",
   "extensions/ssh": "ssh",
+  "extensions/sandbox": "cloud_sandbox",
   "preferences/theme": "appearance",
   "preferences/interface": "appearance",
   "preferences/general": "shortcuts",
@@ -159,6 +160,8 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
 
   // 助手
   row("assistants", "assistants.basic_title"),
+  row("assistants", "assistants.workspace_title", { keywords: "workspace_tools" }),
+  row("assistants", "assistants.workspace_primary", { keywords: "workspace_tools" }),
   row("assistants", "assistants.system_prompt", { keywords: "system_prompt" }),
   row("assistants", "assistants.switches_title"),
   row("assistants", "assistants.opt.use_avatar"),
@@ -375,6 +378,8 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("extensions/ssh", "ssh.console_dir", { keywords: "shell" }),
   row("extensions/ssh", "ssh.command", { keywords: "shell" }),
   row("extensions/ssh", "ssh.output"),
+  row("extensions/sandbox", "sandbox.connection", { keywords: "cloud_sandbox" }),
+  row("extensions/sandbox", "sandbox.name", { keywords: "cloud_sandbox" }),
 
   // 个性化
   row("preferences/interface", "general.font_title"),

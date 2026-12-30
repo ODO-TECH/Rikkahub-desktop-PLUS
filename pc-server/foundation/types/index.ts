@@ -223,7 +223,7 @@ export interface Assistant {
    *  `search_tools` 发现行,命中工具按会话登记、下一轮才携带 schema;核心工具常驻。
    *  可选字段:老数据/安卓导入缺省按 false,行为与引入前逐字一致。 */
   enableToolDiscovery?: boolean;
-  /** 工作区绑定(对齐安卓 Assistant.workspaceId/extraWorkspaceIds):主工作区 + 附加工作区(仅远程)。 */
+  /** 工作区绑定(对齐安卓 Assistant.workspaceId/extraWorkspaceIds):主工作区 + 附加工作区(本机目录 / ssh / sandbox)。 */
   workspaceId?: string | null;
   extraWorkspaceIds?: string[];
 }

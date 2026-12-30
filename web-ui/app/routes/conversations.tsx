@@ -253,7 +253,9 @@ const VIRTUOSO_COMPONENTS = { Header: VirtuosoListPadding, Footer: VirtuosoListP
 // 不再参与 react-resizable-panels 的布局——v4 的 resize()/重注册与 React 状态各记一份,
 // 关合竞态下会脱钩(点了没反应/关不掉),命令式补丁越堆越脆。
 const WORKBENCH_DEFAULT_WIDTH_PX = 420;
-const WORKBENCH_MIN_WIDTH_PX = 240;
+// 最小宽度与左侧栏卡片一致(16rem = 256px),另加 16px 给分隔条(8)与右侧浮卡偏移(8):
+// 这样右栏卡片最窄时与左栏等宽;继续往右压窄就直接收起。
+const WORKBENCH_MIN_WIDTH_PX = 272;
 const WORKBENCH_MAX_WIDTH_RATIO = 0.6;
 const WORKBENCH_WIDTH_KEY = "workbench-width-px";
 
@@ -356,7 +358,7 @@ function WorkbenchToggle({
 
 // 右侧工作台浮卡:对话分栏组之外的 flex 兄弟。宽度是本地像素状态,开合直接由
 // 「open ? 宽度 : 0」驱动 CSS 过渡——没有命令式布局、没有延时校准,状态与画面不会脱钩。
-// 拖分隔条到近 0 即收起;宽度记忆在 pointerup 时落盘,重开还是原宽。
+// 拖分隔条压到比最小宽度更窄即收起;宽度记忆在 pointerup 时落盘,重开还是原宽。
 function WorkbenchSide({
   open,
   onClose,
@@ -401,9 +403,20 @@ function WorkbenchSide({
     const maxWidth = maxPanelWidth;
     setDragging(true);
     handle.setPointerCapture(event.pointerId);
+    let collapsed = false;
     const onMove = (moveEvent: PointerEvent) => {
+      if (collapsed) return;
       // 往左拖 = 变宽(右栏镜像),往右拖到底 = 收起。
       const next = Math.min(maxWidth, Math.max(0, startWidth + (startX - moveEvent.clientX)));
+      if (next < WORKBENCH_MIN_WIDTH_PX) {
+        // 继续压缩越过最小宽度:立即收起并恢复拖拽前的宽度(不写入记忆)。
+        collapsed = true;
+        widthRef.current =
+          startWidth >= WORKBENCH_MIN_WIDTH_PX ? startWidth : WORKBENCH_DEFAULT_WIDTH_PX;
+        setWidth(widthRef.current);
+        onClose();
+        return;
+      }
       widthRef.current = next;
       setWidth(next);
     };
@@ -412,6 +425,7 @@ function WorkbenchSide({
       handle.removeEventListener("pointerup", finish);
       handle.removeEventListener("pointercancel", finish);
       setDragging(false);
+      if (collapsed) return;
       if (widthRef.current < WORKBENCH_MIN_WIDTH_PX) {
         // 收起是布局动作,不覆盖宽度记忆:下次打开仍是拖拽前的宽度。
         widthRef.current =

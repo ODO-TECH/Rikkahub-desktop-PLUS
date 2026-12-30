@@ -392,7 +392,9 @@
       "test": "测试连接",
       "testing": "测试中…",
       "test_ok": "连接测试成功",
-      "test_failed": "连接测试失败"
+      "test_failed": "连接测试失败",
+      "manage_in_settings": "云沙箱连接配置已移至「设置 › 扩展管理 › 云沙箱」",
+      "open_settings": "前往扩展管理设置"
     },
     "trust": {
       "title": "信任此文件夹？",

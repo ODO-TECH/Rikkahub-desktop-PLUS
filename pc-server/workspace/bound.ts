@@ -2,7 +2,7 @@
 //
 // 语义:
 // - 主工作区 = 会话容器绑定的工作区(conversation.workspaceId),没有则回退助手绑定的 workspaceId;
-// - 附加工作区只允许远程类型(ssh / sandbox),不支持本地 managed/folder;
+// - 附加工作区支持本机目录(folder)与远程类型(ssh / sandbox);managed 仅作主工作区;
 // - 只有一个可用工作区时,workspace_* 工具声明与历史完全一致(不加 workspace 参数);
 // - 多个可用时,每个工具新增必填 workspace 参数,值为 '<name>#<id 前 8 位>' 标签。
 import type { Assistant, Conversation, Workspace } from "../foundation/types";
@@ -22,6 +22,10 @@ export function workspaceLabel(workspace: Pick<Workspace, "id" | "name">): strin
 
 export function isRemoteWorkspaceType(type: Workspace["type"]): boolean {
   return type === "ssh" || type === "sandbox";
+}
+
+export function isExtraWorkspaceType(type: Workspace["type"]): boolean {
+  return type === "folder" || type === "ssh" || type === "sandbox";
 }
 
 function unavailableReasonOf(workspace: Workspace): string | null {
@@ -56,8 +60,7 @@ export function boundWorkspacesOf(
   for (const extraId of extras) {
     if (!extraId || seen.has(extraId)) continue;
     const workspace = getWorkspace(extraId);
-    // 附加工作区只能是远程类型(ssh/sandbox);本地目录不参与多工作区。
-    if (!workspace || !isRemoteWorkspaceType(workspace.type)) continue;
+    if (!workspace || !isExtraWorkspaceType(workspace.type)) continue;
     push(workspace, false);
   }
   return out;

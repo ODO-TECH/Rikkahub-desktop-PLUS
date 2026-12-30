@@ -360,8 +360,9 @@ function AssistantEditor({
         : [],
     [draft.extraWorkspaceIds],
   );
-  const remoteWorkspaces = workspaces.filter(
-    (workspace) => workspace.type === "ssh" || workspace.type === "sandbox",
+  const extraWorkspaces = workspaces.filter(
+    (workspace) =>
+      workspace.type === "folder" || workspace.type === "ssh" || workspace.type === "sandbox",
   );
   const toggleExtraWorkspace = (id: string, checked: boolean) => {
     const next = checked
@@ -630,17 +631,19 @@ function AssistantEditor({
                 </Select>
               }
             />
-            {remoteWorkspaces.length === 0 ? (
+            {extraWorkspaces.length === 0 ? (
               <SettingsEmpty>{t("settings:assistants.workspace_extra_empty")}</SettingsEmpty>
             ) : (
-              remoteWorkspaces.map((workspace) => (
+              extraWorkspaces.map((workspace) => (
                 <SettingsSwitchRow
                   key={workspace.id}
                   label={workspace.name}
                   description={
                     workspace.type === "sandbox"
                       ? t("settings:assistants.workspace_extra_sandbox")
-                      : t("settings:assistants.workspace_extra_ssh")
+                      : workspace.type === "ssh"
+                        ? t("settings:assistants.workspace_extra_ssh")
+                        : t("settings:assistants.workspace_extra_folder")
                   }
                   checked={extraWorkspaceIds.includes(workspace.id)}
                   disabled={workspace.id === primaryWorkspaceId}
