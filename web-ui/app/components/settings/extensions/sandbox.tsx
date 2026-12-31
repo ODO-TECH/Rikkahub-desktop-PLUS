@@ -4,7 +4,7 @@
 // 容器菜单与工作区列表仍可识别已有沙箱工作区,但不再就地编辑连接参数。
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import { Cloud, Loader2, Trash2, TriangleAlert } from "lucide-react";
+import { Cloud, Loader2, Pause, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { EditorShell, type SectionProps } from "~/components/settings/extensions/common";
@@ -38,6 +38,8 @@ type TestState =
   | { kind: "ok" }
   | { kind: "error"; message: string };
 
+type SandboxStatusValue = "NONE" | "RUNNING" | "PAUSED" | "LOST";
+
 export function CloudSandboxSection(_props: SectionProps) {
   const { t } = useTranslation();
   const { t: tp } = useTranslation("page");
@@ -58,8 +60,11 @@ export function CloudSandboxSection(_props: SectionProps) {
   const [name, setName] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
+  const [acting, setActing] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [testState, setTestState] = React.useState<TestState>({ kind: "idle" });
+  const [sandboxStatus, setSandboxStatus] = React.useState<SandboxStatusValue | null>(null);
+  const [statusLoading, setStatusLoading] = React.useState(false);
 
   const selected = sandboxWorkspaces.find((workspace) => workspace.id === selectedId) ?? null;
   const selectedExists = selected !== null;
@@ -81,13 +86,100 @@ export function CloudSandboxSection(_props: SectionProps) {
     setTestState({ kind: "idle" });
   }, [selected?.id, selected?.name, selected?.sandboxConfig]);
 
+  const selectedWorkspaceId = selected?.id ?? "";
+  const selectedSandboxId = selected?.sandboxId ?? null;
+  React.useEffect(() => {
+    if (!selectedWorkspaceId) {
+      setSandboxStatus(null);
+      return;
+    }
+    if (!selectedSandboxId) {
+      setSandboxStatus("NONE");
+      return;
+    }
+    let cancelled = false;
+    setStatusLoading(true);
+    setSandboxStatus(null);
+    api
+      .post<{ status: SandboxStatusValue }>(`workspaces/${selectedWorkspaceId}/sandbox/status`, {})
+      .then((res) => {
+        if (!cancelled) setSandboxStatus(res.status);
+      })
+      .catch(() => {
+        if (!cancelled) setSandboxStatus(null);
+      })
+      .finally(() => {
+        if (!cancelled) setStatusLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedWorkspaceId, selectedSandboxId]);
+
   const hasStoredKey = !!selected?.sandboxConfig;
   const ready =
     !!draft.apiUrl.trim() &&
     !!draft.domain.trim() &&
     (!!draft.apiKey.trim() || hasStoredKey) &&
     !!draft.template.trim();
-  const busy = saving || deleting;
+  const busy = saving || deleting || acting;
+
+  const statusLabel = statusLoading
+    ? t("settings:sandbox.status_checking")
+    : sandboxStatus === "RUNNING"
+      ? t("settings:sandbox.status_running")
+      : sandboxStatus === "PAUSED"
+        ? t("settings:sandbox.status_paused")
+        : sandboxStatus === "LOST"
+          ? t("settings:sandbox.status_lost")
+          : sandboxStatus === "NONE"
+            ? t("settings:sandbox.status_none")
+            : t("settings:sandbox.status_unknown");
+  const statusTone = statusLoading || sandboxStatus === null
+    ? "text-[var(--ds-text-secondary)]"
+    : sandboxStatus === "RUNNING"
+      ? "text-success"
+      : sandboxStatus === "PAUSED"
+        ? "text-warning"
+        : sandboxStatus === "LOST"
+          ? "text-destructive"
+          : "text-[var(--ds-text-secondary)]";
+
+  const pauseSandbox = async () => {
+    if (!selected || busy) return;
+    setActing(true);
+    try {
+      await api.post(`workspaces/${selected.id}/sandbox/pause`, {});
+      await refresh();
+      setSandboxStatus("PAUSED");
+      toast.success(t("settings:sandbox.paused"));
+    } catch (err) {
+      toast.error(extractErrorMessage(err, t("settings:sandbox.pause_failed")));
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const resetSandbox = async () => {
+    if (!selected || busy) return;
+    const confirmed = await confirmDialog({
+      title: t("settings:sandbox.reset_confirm", { name: selected.name || t("settings:sandbox.untitled") }),
+      description: t("settings:sandbox.reset_desc"),
+      danger: true,
+    });
+    if (!confirmed) return;
+    setActing(true);
+    try {
+      await api.post(`workspaces/${selected.id}/sandbox/kill`, {});
+      await refresh();
+      setSandboxStatus("NONE");
+      toast.success(t("settings:sandbox.reset_done"));
+    } catch (err) {
+      toast.error(extractErrorMessage(err, t("settings:sandbox.reset_failed")));
+    } finally {
+      setActing(false);
+    }
+  };
 
   const runTest = async () => {
     if (!selected || !ready || testState.kind === "testing" || busy) return;
@@ -174,6 +266,36 @@ export function CloudSandboxSection(_props: SectionProps) {
               description={t("settings:sandbox.connection_desc")}
               fields
             >
+              <SettingsField label={t("settings:sandbox.status_label")}>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className={`text-sm font-medium ${statusTone}`}>{statusLabel}</span>
+                  {selected.sandboxId ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="compact"
+                        variant="tertiary"
+                        disabled={busy || statusLoading || sandboxStatus !== "RUNNING"}
+                        onClick={() => void pauseSandbox()}
+                      >
+                        {acting ? <Loader2 className="size-4 animate-spin" /> : <Pause className="size-4" />}
+                        {t("settings:sandbox.pause")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="compact"
+                        variant="danger"
+                        disabled={busy}
+                        onClick={() => void resetSandbox()}
+                      >
+                        <RotateCcw className="size-4" />
+                        {t("settings:sandbox.reset")}
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+                <p className="text-xs text-[var(--ds-text-secondary)]">{t("settings:sandbox.pause_hint")}</p>
+              </SettingsField>
               <SettingsField label={t("settings:sandbox.name")} htmlFor="sandbox-workspace-name">
                 <Input
                   id="sandbox-workspace-name"

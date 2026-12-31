@@ -7,14 +7,16 @@
 
 import type { Workspace } from "../../foundation/types";
 import type { WorkspaceDto } from "../../foundation/types/dto";
-import { createWorkspace, deleteWorkspace, getWorkspace, listWorkspaces, trustWorkspace, updateWorkspace, workspaceStatus } from "../../workspace";
-import { normalizeSandboxConfig } from "../../workspace/sandbox/config";
+import { createWorkspace, deleteWorkspace, getWorkspace, listWorkspaces, trustWorkspace, workspaceStatus } from "../../workspace";
+import { normalizeSandboxConfig, SandboxBusyException, SandboxLockedException } from "../../workspace/sandbox/config";
 import {
+  deleteWorkspaceSandbox,
   forgetWorkspaceSandbox,
   hasSandboxSession,
   killWorkspaceSandbox,
   pauseWorkspaceSandbox,
   sandboxStatusForWorkspace,
+  updateSandboxWorkspace,
   verifySandboxConfig,
 } from "../../workspace/sandbox/sessions";
 import { deleteWorkspaceEntry, listWorkspaceDir, previewWorkspaceFile, readWorkspaceAgentsFile, readWorkspaceFileForEdit, renameWorkspaceEntry, resolveWorkspacePdf, revealWorkspaceEntry, WorkspaceFileConflictError, writeWorkspaceAgentsFile, writeWorkspaceTextFile } from "../../workspace/files";
@@ -69,6 +71,8 @@ function toDto(workspace: Workspace): WorkspaceDto {
  *  errors.<code> 查文案,message 是英文兜底——与 ssh/* 路由同一套分工(ssh/errors.ts 头注)。 */
 function workspaceError(err: unknown, fallback: string): Response {
   if (err instanceof SshInputError) return error(err.message, 400, err.errorCode);
+  if (err instanceof SandboxLockedException) return error(err.message, 400, "sandbox.locked");
+  if (err instanceof SandboxBusyException) return error(err.message, 400, "sandbox.busy");
   return error(err instanceof Error ? err.message : fallback, 400);
 }
 
@@ -144,7 +148,7 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     // workspace/index.ts 的 updateWorkspace。
     const body = await readJson<{ name?: string; permissionPreset?: string; root?: string; sshDeviceId?: string; sshDirId?: string; sandbox?: unknown }>(request);
     try {
-      const updated = updateWorkspace(workspaceId, body);
+      const updated = await updateSandboxWorkspace(workspaceId, body);
       if (!updated) return error("Workspace not found", 404);
       return json({ workspace: toDto(updated) });
     } catch (err) {
@@ -167,7 +171,11 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     const workspace = getWorkspace(workspaceId);
     if (!workspace) return error("Workspace not found", 404);
     if (workspace.type !== "sandbox" || !workspace.sandboxConfig) return error("Workspace is not a cloud sandbox", 400);
-    return json({ status: await sandboxStatusForWorkspace(workspace) });
+    try {
+      return json({ status: await sandboxStatusForWorkspace(workspace) });
+    } catch (err) {
+      return error(err instanceof Error ? err.message : "Failed to read sandbox status", 400);
+    }
   }
   if (sub === "sandbox/pause" && request.method === "POST") {
     const workspace = getWorkspace(workspaceId);
@@ -177,16 +185,20 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
       await pauseWorkspaceSandbox(workspace);
       return json({ workspace: toDto(getWorkspace(workspaceId) ?? workspace) });
     } catch (err) {
-      return error(err instanceof Error ? err.message : "Failed to pause sandbox", 400);
+      return workspaceError(err, "Failed to pause sandbox");
     }
   }
   if (sub === "sandbox/kill" && request.method === "POST") {
     const workspace = getWorkspace(workspaceId);
     if (!workspace) return error("Workspace not found", 404);
     if (workspace.type !== "sandbox") return error("Workspace is not a cloud sandbox", 400);
-    await killWorkspaceSandbox(workspace);
-    forgetWorkspaceSandbox(workspaceId);
-    return json({ workspace: toDto(getWorkspace(workspaceId) ?? workspace) });
+    try {
+      await killWorkspaceSandbox(workspace);
+      forgetWorkspaceSandbox(workspaceId);
+      return json({ workspace: toDto(getWorkspace(workspaceId) ?? workspace) });
+    } catch (err) {
+      return workspaceError(err, "Failed to reset sandbox");
+    }
   }
 
   // ---- 文件面板路由(M3-5,§4.4):path 参数为相对 root 的路径,边界断言在领域层 ----
@@ -296,8 +308,18 @@ export async function handleWorkspaceRoutes(request: Request, _url: URL, path: s
     const existing = getWorkspace(workspaceId);
     if (!existing) return error("Workspace not found", 404);
     if (existing.type === "sandbox") {
-      await killWorkspaceSandbox(existing);
-      forgetWorkspaceSandbox(workspaceId);
+      try {
+        const removed = await deleteWorkspaceSandbox(workspaceId, () => deleteWorkspace(workspaceId));
+        if (removed) {
+          forgetWorkspaceSandbox(workspaceId);
+          return new Response(null, { status: 204 });
+        }
+        return getWorkspace(workspaceId)
+          ? error("Failed to delete workspace", 400)
+          : error("Workspace not found", 404);
+      } catch (err) {
+        return workspaceError(err, "Failed to delete sandbox workspace");
+      }
     }
     if (!deleteWorkspace(workspaceId)) return error("Workspace not found", 404);
     return new Response(null, { status: 204 });

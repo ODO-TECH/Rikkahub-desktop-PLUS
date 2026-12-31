@@ -73,6 +73,12 @@ export class EnvdNotFoundException extends SandboxException {
 export class SandboxConfigError extends Error {
   constructor(message: string) { super(message); this.name = "SandboxConfigError"; }
 }
+export class SandboxLockedException extends SandboxException {
+  constructor() {
+    super("Reset the sandbox before changing its service, template or pause behavior");
+    this.name = "SandboxLockedException";
+  }
+}
 
 export type SandboxStatus = "RUNNING" | "PAUSED" | "LOST";
 
@@ -148,4 +154,17 @@ export function serializeSandboxConfig(config: SandboxConnectionConfig): string 
 
 export function sandboxConfigsEqual(a: SandboxConnectionConfig | null, b: SandboxConnectionConfig | null): boolean {
   return Boolean(a && b && a.revision === b.revision);
+}
+
+/** 沙箱身份字段是否相同(不含 workspaceDir / 超时 / apiKey):这些字段一旦变了,
+ *  现有沙箱实例无法继续复用,必须先重置沙箱(与安卓 sameSandboxAs 语义一致)。
+ *  dialect 对应服务商(E2B / 千问),也必须算进身份。 */
+export function sameSandboxAs(a: SandboxConnectionConfig | null, b: SandboxConnectionConfig | null): boolean {
+  if (!a || !b) return false;
+  return a.apiUrl === b.apiUrl
+    && a.domain === b.domain
+    && a.template === b.template
+    && a.autoPause === b.autoPause
+    && a.publicAccess === b.publicAccess
+    && a.dialect === b.dialect;
 }

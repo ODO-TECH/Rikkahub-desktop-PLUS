@@ -17,7 +17,7 @@ import { SshInputError } from "../ssh/errors";
 import { scheduleThrottledSaveState, state } from "../persistence/json-store";
 import { reportError } from "../observability/app-errors";
 
-import { normalizeSandboxConfig, sandboxConfigFromRow, serializeSandboxConfig } from "./sandbox/config";
+import { normalizeSandboxConfig, sameSandboxAs, SandboxLockedException, sandboxConfigFromRow, serializeSandboxConfig } from "./sandbox/config";
 import type { SandboxConnectionConfig, SandboxInput } from "./sandbox/config";
 const WORKSPACE_NAME_MAX = 80;
 
@@ -428,15 +428,16 @@ export function updateWorkspace(
       if (!key && existing.sandboxConfig?.apiKey) input = { ...raw, apiKey: existing.sandboxConfig.apiKey } as SandboxInput;
     }
     const next = normalizeSandboxConfig(input);
-    if (next.revision !== sandboxConfig?.revision) {
-      // 配置变更 = 旧沙箱失效:清掉 sandboxId,下次访问按新配置重新创建(旧沙箱由 UI/删除路径清理)。
-      sandboxConfig = next;
-      root = next.workspaceDir;
-      sandboxId = null;
-      sandboxRevision = null;
-    } else {
-      sandboxConfig = next;
-      root = next.workspaceDir;
+    if (sandboxId !== null && !sameSandboxAs(sandboxConfig, next)) {
+      // 已有运行/暂停中的沙箱时,服务商、模板、暂停方式或公网访问变化会让旧沙箱
+      // 无法安全复用:要求先在拓展 › 云沙箱重置沙箱(与安卓一致的锁定语义)。
+      throw new SandboxLockedException();
+    }
+    sandboxConfig = next;
+    root = next.workspaceDir;
+    if (sandboxId === null) {
+      // 还没有实例:下次使用按新配置创建,revision 取新配置。
+      sandboxRevision = next.revision;
     }
   }
   db().prepare("UPDATE pc_workspace SET name = ?, permission_preset = ?, root = ?, trusted_at = ?, ssh_device_id = ?, ssh_dir_id = ?, sandbox_config = ?, sandbox_id = ?, sandbox_revision = ?, update_at = ? WHERE id = ?")
@@ -445,9 +446,9 @@ export function updateWorkspace(
 }
 
 /** 更新云沙箱工作区当前的远端 sandbox id 与创建时的配置 revision。 */
-export function setWorkspaceSandboxState(workspaceId: string, sandboxId: string | null, revision: string | null): void {
-  db().prepare("UPDATE pc_workspace SET sandbox_id = ?, sandbox_revision = ?, update_at = ? WHERE id = ?")
-    .run(sandboxId, revision, Date.now(), workspaceId);
+export function setWorkspaceSandboxState(workspaceId: string, sandboxId: string | null, revision: string | null): boolean {
+  return db().prepare("UPDATE pc_workspace SET sandbox_id = ?, sandbox_revision = ?, update_at = ? WHERE id = ?")
+    .run(sandboxId, revision, Date.now(), workspaceId).changes > 0;
 }
 /** 信任门确认(§3.3,folder 型)。managed 型创建即信任,重复调用幂等。 */
 export function trustWorkspace(workspaceId: string): Workspace | null {

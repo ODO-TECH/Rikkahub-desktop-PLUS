@@ -465,7 +465,9 @@
     },
     "sandbox": {
       "files_unsupported": "云沙箱工作区暂不支持本机文件面板。",
-      "agents_file_unsupported": "云沙箱工作区不支持编辑项目 AGENTS.md。"
+      "agents_file_unsupported": "云沙箱工作区不支持编辑项目 AGENTS.md。",
+      "locked": "如需更换服务商、模板、暂停方式或公网访问，请先在「设置 › 拓展 › 云沙箱」重置沙箱。",
+      "busy": "沙箱里有操作正在运行，暂时不能暂停，请等它结束后再试。"
     }
   },
   "theme": {

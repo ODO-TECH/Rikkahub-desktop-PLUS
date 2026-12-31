@@ -465,7 +465,9 @@
     },
     "sandbox": {
       "files_unsupported": "Cloud sandbox workspaces do not support the local file panel yet.",
-      "agents_file_unsupported": "Cloud sandbox workspaces do not support editing a project AGENTS.md."
+      "agents_file_unsupported": "Cloud sandbox workspaces do not support editing a project AGENTS.md.",
+      "locked": "Reset the sandbox under Settings › Extensions › Cloud sandbox before changing its provider, template, pause behavior or public network access.",
+      "busy": "An operation is still running in this sandbox; wait for it to finish before pausing."
     }
   },
   "theme": {
