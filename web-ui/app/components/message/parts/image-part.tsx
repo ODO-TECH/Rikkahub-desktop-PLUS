@@ -80,9 +80,9 @@ export function ImagePart({ url, metadata }: ImagePartProps) {
 
   return (
     <>
-      <div className="relative my-2 max-w-md">
+      <div className="relative my-2 inline-block max-w-full align-top">
         {!loaded && (
-          <div className="flex h-48 items-center justify-center rounded-md border border-muted bg-muted/30">
+          <div className="flex h-24 w-40 items-center justify-center rounded-md border border-muted bg-muted/30">
             <div className="text-sm text-muted-foreground">Loading image...</div>
           </div>
         )}
@@ -99,10 +99,10 @@ export function ImagePart({ url, metadata }: ImagePartProps) {
           <img
             src={imageUrl}
             alt="Message attachment"
-            className="rounded-md border border-muted object-contain"
+            className="h-auto w-auto max-h-[70vh] max-w-full rounded-md border border-muted object-contain"
             onLoad={() => setLoaded(true)}
             onError={() => setError(true)}
-            style={{ maxHeight: "500px", width: "auto" }}
+            style={{ maxWidth: "100%", height: "auto", width: "auto" }}
           />
         </button>
         {!loaded ? (

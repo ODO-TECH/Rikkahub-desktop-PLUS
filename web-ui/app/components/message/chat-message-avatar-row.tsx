@@ -64,7 +64,59 @@ export function ChatMessageAvatarRow({
     );
   }
 
-  if (message.role !== "ASSISTANT" || !model) {
+  if (message.role !== "ASSISTANT") {
+    return null;
+  }
+  const groupAgentName = message.agentName?.trim();
+  if (!model && !groupAgentName) {
+    return null;
+  }
+
+  if (groupAgentName) {
+    const roleLabel =
+      message.agentRole === "MAIN"
+        ? t("page:group_chat.role_main", { defaultValue: "Main Agent" })
+        : message.agentRole === "REVIEWER"
+          ? t("page:group_chat.role_reviewer", { defaultValue: "Reviewer Agent" })
+          : t("page:group_chat.role_sub", { defaultValue: "Sub Agent" });
+    const memberModelName = model
+      ? getModelDisplayName(model.displayName, model.modelId)
+      : "";
+    return (
+      <div className="flex w-full justify-start px-1">
+        <div className="flex min-w-0 items-center gap-2">
+          {model ? (
+            <AIIcon
+              name={model.modelId}
+              size={36}
+              loading={loading}
+              className="bg-secondary"
+              imageClassName="h-[72%] w-[72%]"
+            />
+          ) : (
+            <UIAvatar name={groupAgentName} className="size-9" />
+          )}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate text-sm font-medium text-foreground/90">
+                {groupAgentName}
+              </span>
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {roleLabel}
+              </span>
+            </div>
+            {memberModelName || createdAtLabel ? (
+              <div className="truncate text-xs text-muted-foreground/80">
+                {[memberModelName, createdAtLabel].filter(Boolean).join(" · ")}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!model) {
     return null;
   }
 

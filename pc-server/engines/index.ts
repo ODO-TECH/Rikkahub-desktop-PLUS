@@ -1,6 +1,7 @@
 // Shared generation contracts. Desktop conversations use the built-in kernel.
 import type { Assistant, Conversation, Model, Provider } from "../foundation/types";
 import type { ToolBoundaryObserver } from "../foundation/tool-boundary";
+import type { Tool as KernelTool } from "../../agent-kernel/src/types";
 import type {
   GenerationEventSink,
   GenerationTarget,
@@ -64,6 +65,25 @@ export interface EngineRunContext {
   /** 多步可观测性(O4):审批最终判定处的边界观测。只有 agentLoop 开启时才注入;
    *  引擎只把它转交给审批判定,不自行解释。不传 = 无观测(行为与引入前一致)。 */
   onToolBoundary?: ToolBoundaryObserver;
+  /** Group-chat member turn overrides (aligned with Rikkahub-DC GroupAgentSpec). */
+  group?: GroupTurnOptions;
+}
+
+export interface GroupTurnOptions {
+  /** When provided, replaces the normal conversation tool declarations. */
+  toolDeclarations?: any[];
+  /** Inline kernel tools (assign_task/pause_agent) matched by name. */
+  tools?: KernelTool[];
+  /** Max steps/requests for this member turn. */
+  maxSteps?: number;
+  /** Disable subagent/superagent built-ins for planning/check turns. */
+  disableBuiltins?: boolean;
+  /** Skip memory/dynamic/mood preparation for synthetic group history turns. */
+  skipPreparation?: boolean;
+  /** Prebuilt API history for a group member turn (already contains system + transformed group history). */
+  apiHistory?: any[];
+  /** Approval agent callback: replaces interactive approval gate. */
+  approveTool?: (declaration: any, args: Record<string, unknown>, callId: string, signal?: AbortSignal) => Promise<{ approved: boolean; reason: string }>;
 }
 
 /** 引擎无关的压缩输入包(编排器压缩入口装配,与 EngineRunContext 同哲学:

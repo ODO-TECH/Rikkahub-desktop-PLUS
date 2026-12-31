@@ -24,6 +24,7 @@ import type { ToolConfig } from "./tool-config";
 import type { VoiceConfig } from "./voice-config";
 import type { WorkspaceAuditConfig } from "./workspace-audit-config";
 import type { WorkspaceToolsConfig } from "./workspace-tools-config";
+import type { GroupPrompts, GroupTemplate } from "../group";
 
 /** 聚合 Settings 接口。state.json 的序列化格式由它保证，新增/拆分 slice 时不可删除或重命名字段。 */
 export interface Settings
@@ -63,6 +64,9 @@ export interface Settings
   ptc: PtcConfig;
   /** PC-only:用户审核规则文本 + fast-allow 开关(S4)。默认空规则,导出安卓备份时剥离。 */
   workspaceAudit: WorkspaceAuditConfig;
+  /** PC-only:群聊(多 Agent)提示词覆盖与成员模板。 */
+  groupPrompts?: Partial<GroupPrompts>;
+  groupTemplates?: GroupTemplate[];
 }
 
 export type * from "./agent-loop-config";

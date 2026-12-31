@@ -83,6 +83,7 @@ import {
   
   resolveEngine,
   type EngineAdapter,
+  type GroupTurnOptions,
   type EngineKind,
   type EngineRunContext,
 } from "../engines";
@@ -838,21 +839,43 @@ export function resolveEngineForConversation(conversation: Conversation): Engine
   return resolveEngine(ENGINE_REGISTRY, conversation, findAssistant(conversation.assistantId));
 }
 
-export async function generateAnswer(conversation: Conversation, regenerateAtNodeId?: string) {
+export interface GenerateAnswerOptions {
+  assistantOverride?: Assistant;
+  group?: GroupTurnOptions;
+  groupMember?: { id: string; name: string; role?: string };
+  skipPostTasks?: boolean;
+  nested?: boolean;
+  signal?: AbortSignal;
+  onMessageCreated?: (node: MessageNode, msg: Message) => void;
+}
+export async function generateAnswer(conversation: Conversation, regenerateAtNodeId?: string, options?: GenerateAnswerOptions) {
+  if (conversation.group && !options?.group) {
+    const { runGroupGeneration } = await import("../group-chat/run");
+    await runGroupGeneration(conversation);
+    return;
+  }
   const lastUser=[...conversation.messages].reverse().map(n=>n.messages[n.selectIndex]).find(m=>m?.role === "USER");
   const selected=lastUser?.annotations.find((a:any)=>a.type === "execution_mode") as {mode?:"agent"|"chat";modelPreset?:"model"|"orchestrator"}|undefined;
   const executionMode=conversation.conversationKind === "chat" ? "chat" : selected?.mode ?? conversation.executionMode ?? "agent";
   // The picker persists until changed; queued turns retain their submitted mode.
-
   // R2-3:入口自带"先中止旧流"不变式。端点级守卫(send/edit/regenerate 的先 abort)挡不住
   // OCR 续体窗口:两条消息的续体先后异步触发本函数时,后者若直接 generating.set 会顶掉
   // 前者的 controller——前者成无主流,两路流式交错写同一节点(parts 交叉污染)、且无人能停。
   // 把端点级纪律下沉为编排器不变式:同会话已有登记流,先 abort 再接管(后到者胜,与端点
   // 语义一致)。completeConversationGeneration 按 controller 身份幂等,旧流收尾不会误删新登记。
   // 意图 replaced:接管即继续对话,旧流收尾不冻结队列。
-  abortGeneration(conversation.id, "replaced");
-  const controller = new AbortController();
-  generating.set(conversation.id, controller);
+  let controller: AbortController;
+  if (options?.nested) {
+    controller = new AbortController();
+    if (options.signal) {
+      if (options.signal.aborted) controller.abort(options.signal.reason);
+      else options.signal.addEventListener("abort", () => controller.abort(options.signal?.reason), { once: true });
+    }
+  } else {
+    abortGeneration(conversation.id, "replaced");
+    controller = new AbortController();
+    generating.set(conversation.id, controller);
+  }
   // D2 运行态代际:备份导入会整体替换会话/队列/审批/记忆运行态。此后本流的任何写入、
   // 广播、队列派发与后台任务都必须作废——即便导入恰好恢复了同一会话 id,旧实例也
   // 不是新库里那条会话。入口一次捕获,异步边界(sink/收尾/后台任务/finally)逐点复检。
@@ -861,7 +884,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
   // completeConversationGeneration 有多处幂等调用,release 不能放那里)。
   // generating 条件本身也挡 sweep,refs 是纵深防御(abort 后 generating 先被清的窗口)。
   checkoutConversation(conversation.id);
-  const baseAssistant = findAssistant(conversation.assistantId);
+  const baseAssistant = options?.assistantOverride ?? findAssistant(conversation.assistantId);
   const modelPreset=effectiveAgentModelPreset(selected?.modelPreset ?? baseAssistant.agentModelPreset,Boolean(conversation.workspaceId),executionMode);
   const assistant = {...baseAssistant,agentModelPreset:modelPreset};
   const picked = findModel(assistant.chatModelId ?? state.settings.chatModelId);
@@ -872,7 +895,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
   // 阶段三:聊天模式自动压缩。工作区(pi)有引擎原生 threshold/overflow 压缩,不重复。
   // 必须在 ensureAssistantGenerationNode 之前——本轮的空白助手占位不该进摘要输入;
   // 自动压缩 best-effort(失败只报 warn),取消/接管则立即退出本次生成。
-  if ((adapter.kind === "chat" || adapter.kind === "kernel")) {
+  if (!options?.group && (adapter.kind === "chat" || adapter.kind === "kernel")) {
     try {
       await maybeAutoCompactChat({
         conversation,
@@ -902,13 +925,28 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
   // 直接复用,绕开 ensureAssistantGenerationNode(它会复用末尾 assistant 或新建 node,
   // 都不是"在指定 node 上新增分支")。find 不到时安全回退到默认逻辑。
   let assistantNode: MessageNode;
-  if (regenerateAtNodeId) {
+  if (options?.group) {
+    assistantNode = {
+      id: id(),
+      messages: [message("ASSISTANT", [], picked.model.id)],
+      selectIndex: 0,
+    };
+    conversation.messages.push(assistantNode);
+    markMessageNodeDirty(conversation.id, assistantNode.id);
+    scheduleThrottledConvFlush();
+  } else if (regenerateAtNodeId) {
     const found = conversation.messages.find((n) => n.id === regenerateAtNodeId);
     assistantNode = found ?? ensureAssistantGenerationNode(conversation, picked.model.id);
   } else {
     assistantNode = ensureAssistantGenerationNode(conversation, picked.model.id);
   }
   const currentMessage = assistantNode.messages[assistantNode.selectIndex];
+  if (options?.groupMember) {
+    currentMessage.agentId = options.groupMember.id;
+    currentMessage.agentName = options.groupMember.name;
+    currentMessage.agentRole = options.groupMember.role;
+  }
+  options?.onMessageCreated?.(assistantNode, currentMessage);
   // Steer 边界节点分裂：本次生成的流式落点句柄。初始 = ai_1；steer 边界由 steerBoundary
   // 经 retarget 换绑到 ai_2。下方 sink/applyEvent/finalization/abort/失败/审批判定全部改读
   // session 当前值，不再硬编码 assistantNode/currentMessage——steer 后延续输出自然落进新节点。
@@ -925,7 +963,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
     // "请求失败"文本和 model_call_error 注解追加进去。此时静默退出(消息已易主,由新流
     // 负责收尾);新流用的是新消息对象时,旧流仍照常收尾自己的消息,行为不变。
     const owner = generating.get(conversation.id);
-    if (owner && owner !== controller && activeGenerationMessages.get(conversation.id) === session.message) return;
+    if (!options?.nested && owner && owner !== controller && activeGenerationMessages.get(conversation.id) === session.message) return;
     applyOutputTransforms(session.message, assistant);
     finishReasoningParts(session.message);
     // #59 补完:工具卡与思维链同规则收口——本流终局仍无终点戳的已执行工具在此定格
@@ -945,7 +983,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
   };
   // T1:续跑语义读 adapter 声明——仅 pause-resume 引擎(聊天)有"整批暂停→逐卡批准→
   // 重触发续跑";run-and-suspend 引擎(pi)的工具审批由 approval-gate 挂起汇合,不重触发。
-  const resumingApprovedTools = adapter.resumeSemantics === "pause-resume" && hasResumableToolParts(currentMessage);
+  const resumingApprovedTools = !options?.group && adapter.resumeSemantics === "pause-resume" && hasResumableToolParts(currentMessage);
   // 自主循环(S1):运行记录是纯观察者——总开关关闭时不建 run、不挂边界回调,sink 出口
   // 也不补 runId,两条引擎通路与引入前逐字一致。聊天引擎"审批暂停→批准后重触发续跑"
   // 接续最近一条 suspended run(一次逻辑任务一条记录),而不是把同一次任务拆成两条。
@@ -953,7 +991,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
   // 审批后接续(suspended)不是新 run,链接字段无意义,保持空。
   const resumedFromRunId = resumingApprovedTools ? null : runResumeTarget(conversation);
   const scheduleId = resumingApprovedTools ? null : scheduleTarget(conversation);
-  const runTracker: AgentRunTracker | null = executionMode !== "chat"
+  const runTracker: AgentRunTracker | null = executionMode !== "chat" && !options?.group
     ? beginAgentRun({
         conversationId: conversation.id,
         nodeId: assistantNode.id,
@@ -971,7 +1009,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
   // 引擎通路与引入前逐字一致。控制器是纯判定器,计划每次现读会话消息流(steer 换绑/
   // 工具结果回写都自动可见),replan/stall 经 runTracker 落流水。
   const loopConfig = state.settings.agentLoop;
-  const loopController: AgentLoopController | null = executionMode !== "chat" && loopConfig != null
+  const loopController: AgentLoopController | null = executionMode !== "chat" && !options?.group && loopConfig != null
     ? new AgentLoopController(
         {
           maxReplans: loopConfig.maxReplans,
@@ -1016,7 +1054,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
     // 上下文预算总开关开启时:压缩已尽力(若用户开了自动压缩),仍超窗口则在任何
     // 网络调用前拒绝本次生成——不发请求 = 零计费、零 400。窗口未知时该检查自跳过。
     // 放在 try 内:失败路径走统一收尾(摘 loading、落错误注解、释放 working-set 引用)。
-    if ((adapter.kind === "chat" || adapter.kind === "kernel")) {
+    if (!options?.group && (adapter.kind === "chat" || adapter.kind === "kernel")) {
       await assertContextFits({
         conversation,
         assistant,
@@ -1123,6 +1161,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
           : {}),
         // 多步可观测性(O4):审批最终判定处的边界观测(chat 工具循环 / pi 工作区工具)。
         ...(boundaryObserver ? { onToolBoundary: boundaryObserver } : {}),
+        ...(options?.group ? { group: options.group } : {}),
         adapter,
       },
       sink,
@@ -1158,13 +1197,13 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
     // 导入替换后 finalizeOutcome 已静默作废;后台任务/回复交付同样不得在新运行态上执行。
     if (!isRuntimeEpochCurrent(generationEpoch)) return;
     // 记忆自动整理：仅助手开启且到达 N 轮门槛才真正入队，默认关闭时零成本。
-    scheduleMemoryOrganize(conversation.id);
+    if (!options?.skipPostTasks && !options?.group) scheduleMemoryOrganize(conversation.id);
     // 第二轮提及计分：只扫用户消息；实验开关关闭时零副作用。
-    scheduleMentionScoring(conversation.id);
+    if (!options?.skipPostTasks && !options?.group) scheduleMentionScoring(conversation.id);
     const snapshot = cloneConversation(conversation);
-    void runPostGenerationTasks(conversation.id, snapshot, session.message.id, generationEpoch);
+    if (!options?.skipPostTasks && !options?.group) void runPostGenerationTasks(conversation.id, snapshot, session.message.id, generationEpoch);
     // 实验：心情判定。异步入队，与回复交付解耦；总开关关闭时函数直接早退。
-    scheduleMoodJudgeForTurn({
+    if (!options?.skipPostTasks && !options?.group) scheduleMoodJudgeForTurn({
       conversation: snapshot,
       assistant,
       assistantMessageId: session.message.id,
@@ -1200,7 +1239,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
       const reason = abortReasonOf(controller.signal) ?? "interrupted";
       // 自主循环(S1):停止是终局,不是失败;stop_reason 沿用现有意图三态。
       runTracker?.finishTerminal("stopped", { stopReason: reason });
-      if (reason === "interrupted") {
+      if (reason === "interrupted" && !options?.nested) {
         holdMessageQueue(conversation.id);
         // 等待专属回复的排队项(IM/语音)随停止一并取消并 resolve null:留在冻结队列里
         // 等待方永久悬挂,解冻后又会变成无人接收的静默生成。普通键盘排队保持原样。
@@ -1218,9 +1257,11 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
     // 才能恢复(awaiting_user 的定义),不能被下一条排队消息悄悄续跑。
     if (AgentLoopHaltError.is(err)) {
       runTracker?.finishTerminal(runStatusForHalt(err.status), { error: err.reason });
-      pauseMessageQueue(conversation.id);
-      cancelWaitingQueuedMessages(conversation.id);
-      broadcastQueueState(conversation.id);
+      if (!options?.nested) {
+        pauseMessageQueue(conversation.id);
+        cancelWaitingQueuedMessages(conversation.id);
+        broadcastQueueState(conversation.id);
+      }
       finalizeOutcome(() => {
         session.message.finishedAt = new Date().toISOString();
         session.message.annotations.push({
@@ -1251,15 +1292,12 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
     runTracker?.finishTerminal("failed", { error: failureText.slice(0, 500) });
     // P2-1(N-7 归宿):失败文本除了落在消息注解上(仅会话内可见),还上报全局通道——
     // 用户不在该会话页时也能收到通知(批2 接前端 toast)。
-    reportError("provider", "error", failureText, err);
-    // 消息发送队列:失败自动暂停(保留全部排队项,待用户手动 resume 续跑)。对齐 APP
-    // onGenerationFinished(cause != null) → pause。仅真失败暂停——用户主动 stop/中止在上面
-    // 已 return,不会到这;故 stop 不会暂停队列,只停在「无下一条自动点火」。
-    pauseMessageQueue(conversation.id);
-    // 失败暂停的队列不会自动续跑;等待专属回复的排队项(IM/语音)必须在此结算 null,
-    // 否则 IM 串行链卡在 waitForQueuedReply,后续命令全部失效。
-    cancelWaitingQueuedMessages(conversation.id);
-    broadcastQueueState(conversation.id);
+    if (!options?.nested) {
+      reportError("provider", "error", failureText, err);
+      pauseMessageQueue(conversation.id);
+      cancelWaitingQueuedMessages(conversation.id);
+      broadcastQueueState(conversation.id);
+    }
     finalizeOutcome(() => {
       // 错误零污染正文(对齐 Android addError):失败详情只活在 model_call_error 注解的
       // message 字段,由前端错误卡呈现;正文保留半截真实产出。既无正文也无错误的流
@@ -1321,7 +1359,7 @@ export async function generateAnswer(conversation: Conversation, regenerateAtNod
     // 审批中的 turn 在 Codex 语义里仍是 active turn(start_turn_if_idle 返回 NotIdle),
     // 用户批准/拒绝后重触发的 generateAnswer 再走到这里时续派发。pi 引擎的审批在
     // execute 内挂起(generating 仍在册),generating 门已天然拦住,不到此判。
-    if (!continuationOwnedByReplacer && !hasPendingToolApproval(session.message)) dispatchMessageQueue(conversation.id);
+    if (!options?.nested && !continuationOwnedByReplacer && !hasPendingToolApproval(session.message)) dispatchMessageQueue(conversation.id);
   }
 }
 

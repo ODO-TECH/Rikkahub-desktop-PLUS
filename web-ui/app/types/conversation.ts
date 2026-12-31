@@ -1,3 +1,4 @@
+import type { GroupChat } from "@server/foundation/types";
 import type { UIMessage } from "./message";
 
 /**
@@ -24,4 +25,5 @@ export interface Conversation {
   isPinned: boolean;
   createAt: number;
   updateAt: number;
+  group?: GroupChat | null;
 }

@@ -26,6 +26,8 @@ import { CompactionDivider } from "~/components/message/compaction-divider";
 import { CompactionSummaryCard } from "~/components/message/compaction-summary-card";
 import { ShareExportDialog } from "~/components/message/share-export-dialog";
 import { RenameConversationDialog } from "~/components/rename-conversation-dialog";
+import { GroupChatDialog } from "~/components/group-chat/group-chat-dialog";
+import { GroupChatBar } from "~/components/group-chat/group-chat-bar";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -2001,6 +2003,9 @@ const ConversationPaneView = React.memo(function ConversationPaneView({
   const detailError = useConversationStore((state) =>
     activeId ? (state.entries[activeId]?.error ?? null) : null,
   );
+  const conversationGroup = useConversationStore((state) =>
+    activeId ? (state.entries[activeId]?.detail?.group ?? null) : null,
+  );
   const chatSuggestions =
     useConversationStore((state) =>
       activeId ? state.entries[activeId]?.detail?.chatSuggestions : undefined,
@@ -2713,6 +2718,7 @@ const ConversationPaneView = React.memo(function ConversationPaneView({
               {voiceActive && activeId ? (
                 <VoiceModeBanner onEnd={() => voiceMode.stop()} onRetry={handleToggleVoiceMode} />
               ) : null}
+              {activeId ? <GroupChatBar conversationId={activeId} group={conversationGroup} /> : null}
               <ComposerModeBar
                 conversationId={activeId}
                 disabled={detailLoading}
@@ -3042,6 +3048,7 @@ function ConversationsPageInner() {
     useConversationList({ currentAssistantId, routeId, autoSelectFirst: !isHomeRoute });
 
   const [homeDraftId, setHomeDraftId] = React.useState(() => createHomeDraftId());
+  const [groupDialogOpen, setGroupDialogOpen] = React.useState(false);
 
   const activeConversation = conversations.find((item) => item.id === activeId);
   // ===== 双层标签页(工作区 M2-1) =====
@@ -3461,6 +3468,17 @@ function ConversationsPageInner() {
             void handleUpdateConversationTitle(activeId, nextTitle);
           }}
         />
+        <GroupChatDialog
+          open={groupDialogOpen}
+          onOpenChange={setGroupDialogOpen}
+          onCreated={(conversationId) => {
+            setGroupDialogOpen(false);
+            setActiveId(conversationId);
+            useContainerTabsStore.getState().openConversation(CHAT_CONTAINER, conversationId);
+            refreshList();
+            navigate(`/c/${conversationId}`);
+          }}
+        />
         <ConversationSidebar
           conversations={containerConversations}
           activeId={activeId}
@@ -3484,6 +3502,7 @@ function ConversationsPageInner() {
           onDelete={handleDeleteConversation}
           onDeleteMany={handleDeleteConversations}
           onCreateConversation={handleCreateConversation}
+          onCreateGroupChat={() => setGroupDialogOpen(true)}
           newConversationKind={activeContainer === CHAT_CONTAINER ? "chat" : "agent"}
           webAuthEnabled={settings?.webServerJwtEnabled === true}
         />

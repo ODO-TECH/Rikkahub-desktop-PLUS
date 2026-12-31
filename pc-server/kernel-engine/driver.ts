@@ -55,6 +55,7 @@ export function kernelSchema(raw: any): Schema {
 
 export async function runKernelGeneration(ctx: EngineRunContext, sink: GenerationEventSink, signal?: AbortSignal): Promise<string> {
   const agent=ctx.conversation.conversationKind !== "chat" && (ctx.executionMode ?? ctx.conversation.executionMode) !== "chat";
+  const group=ctx.group;
   const orchestrator=normalizeOrchestratorConfig(state.settings.orchestrator);
   let plannerTarget:ModelTarget | null=null;
   let executorTarget:ModelTarget={provider:ctx.provider,model:ctx.model,assistant:ctx.assistant};
@@ -68,10 +69,12 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
     else console.warn("[orchestrator] configured model unavailable or disabled; using the conversation model");
   }
   const {conversation,assistant,model}=ctx;
-  await prepareMemoryRecall(conversation,assistant);
-  await prepareDynamicRecall(conversation,assistant,signal);
-  await prepareMoodInjection(conversation,assistant);
-  const history=conversationMessagesForApi(conversation,assistant,ctx.provider.includeHistoryReasoning !== false,true,true).map(fromApi);
+  if(!group?.skipPreparation){
+    await prepareMemoryRecall(conversation,assistant);
+    await prepareDynamicRecall(conversation,assistant,signal);
+    await prepareMoodInjection(conversation,assistant);
+  }
+  const history=(group?.apiHistory ?? conversationMessagesForApi(conversation,assistant,ctx.provider.includeHistoryReasoning !== false,true,true)).map(fromApi);
   const signatures=conversation.messages.flatMap(n=>(n.messages[n.selectIndex]?.annotations ?? [])).filter((a:any)=>a?.type === "kernel_wire") as unknown as {callIds:string[];wire:import("../../agent-kernel/src/types").Json}[];
   for(const row of history) if(row.toolCalls?.length) {
     const signature=signatures.find(s=>s.callIds.join(",") === row.toolCalls!.map(c=>c.id).join(","));
@@ -79,8 +82,8 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
   }
   const last=history.at(-1)?.role === "user" ? history.pop()! : {role:"user" as const,content:"请继续。",native:undefined};
   // Keep multimodal payload in the user message while using the kernel's text input API.
-  const currentAssistant=()=>state.settings.assistants.find(a=>a.id===assistant.id) ?? assistant;
-  const declarationsFor=()=>[...hostCapabilities(agent,currentAssistant(),model),...(agent?openAiWorkspaceTools(conversation,currentAssistant()):[]),...(conversationHasLongDocuments(conversation)?[openAiReadDocumentTool()]:[])];
+  const currentAssistant=()=>group ? assistant : state.settings.assistants.find(a=>a.id===assistant.id) ?? assistant;
+  const declarationsFor=()=>group?.toolDeclarations ?? [...hostCapabilities(agent,currentAssistant(),model),...(agent?openAiWorkspaceTools(conversation,currentAssistant()):[]),...(conversationHasLongDocuments(conversation)?[openAiReadDocumentTool()]:[])];
   const declarations:any[]=declarationsFor();
   const unique=new Map(declarations.filter(d=>d.function?.name !== "subagent_dispatch").map(d=>[d.function.name,d.function]));
   const observations: LoopToolObservation[]=[];
@@ -96,7 +99,17 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
     async execute(args,context) {
       const callId=context.callId;
       const approval=initialApprovalState(d.name,currentAssistant(),conversation,JSON.stringify(args));
-      if(d.name !== "ask_user") await gateToolApproval(approval,{conversationId:conversation.id,toolCallId:callId,sink,signal:context.signal,toolName:d.name,conversation,assistant:currentAssistant(),argumentsText:JSON.stringify(args),toolDescription:d.description ?? ""});
+      if(group?.approveTool && d.name !== "ask_user" && approval.type === "pending") {
+        const decision=await group.approveTool(d,args as Record<string,unknown>,callId,context.signal);
+        if(!decision.approved) {
+          sink({kind:"tool_approval_updated",toolCallId:callId,approvalState:{type:"denied",reason:decision.reason}});
+          const deniedContent=`Tool execution denied by the approval agent. Reason: ${decision.reason}`;
+          sink({kind:"tool_result",toolCallId:callId,output:[{type:"text",text:deniedContent}]});
+          pendingResults.add(callId);
+          return {content:deniedContent,isError:true};
+        }
+        sink({kind:"tool_approval_updated",toolCallId:callId,approvalState:{type:"auto_approved",reason:decision.reason}});
+      } else if(!group?.approveTool && d.name !== "ask_user") await gateToolApproval(approval,{conversationId:conversation.id,toolCallId:callId,sink,signal:context.signal,toolName:d.name,conversation,assistant:currentAssistant(),argumentsText:JSON.stringify(args),toolDescription:d.description ?? ""});
       let output:any[];
       if(d.name === "ask_user") {
         const normalized=normalizeAskUserQuestions((args as any).questions);
@@ -121,10 +134,12 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
       return {content,isError};
     },
   });
-  const tools:Tool[]=[...unique.values()].map(hostTool);
+  const inlineTools=new Map((group?.tools ?? []).map(t=>[t.name,t]));
+  const tools:Tool[]=[...unique.values()].filter(d=>!inlineTools.has(d.function.name)).map(hostTool);
+  for(const inline of inlineTools.values()) tools.push(inline);
   let capabilitySignature=JSON.stringify(declarations);
   const supervised = new Map<string, Superagent>();
-  if(agent) tools.push({
+  if(agent && !group?.disableBuiltins) tools.push({
     name:"superagent", orchestrator:true,
     description:"Execute a small task graph (up to six tasks). Independent tasks run concurrently; dependencies receive predecessor results. Returns a durable ticket and results. Use for multi-stage delegated work, not simple questions.",
     parameters:{type:"object",properties:{prompt:{type:"string",minLength:1},tasks:{type:"array",minItems:1,maxItems:6,items:{type:"object",properties:{id:{type:"string",minLength:1},prompt:{type:"string",minLength:1},dependsOn:{type:"array",items:{type:"string"}}},required:["id","prompt"],additionalProperties:false}}},required:["prompt","tasks"],additionalProperties:false},
@@ -182,12 +197,13 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
     beforeStep(run) {
       liveRuns.set(run.id,run);
       if(run.id !== rootId) return;
+      if(group?.toolDeclarations) { ctx.onRunBoundary?.(++round); return; }
       const next=declarationsFor().filter((d:any)=>d.function?.name !== "subagent_dispatch");
       const signature=JSON.stringify(next);
       if(signature !== capabilitySignature) {
         capabilitySignature=signature;unique.clear();
         for(const d of next as any[]) unique.set(d.function.name,d.function);
-        runtime.refreshTools(run,[...unique.values()].map(hostTool),[...unique.keys(),...(agent?["subagent","superagent","artifact_read"]:[])]);
+        runtime.refreshTools(run,[...unique.values()].map(hostTool),[...unique.keys(),...inlineTools.keys(),...(agent&&!group?.disableBuiltins?["subagent","superagent","artifact_read"]:[])]);
       }
       if(!agent) {
         const marker="[RikkaHub conversation mode]";
@@ -215,8 +231,10 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
   });
   if(!recovered) {runtime.recover();recovered=true;}
   const context=Math.max(8192,contextWindowFor(modelsDevCache,ctx.provider,model.modelId) ?? 64000);
-  rootId=runtime.create({model:model.modelId,input:last.content || "[附件]",history,tools:agent?[...unique.keys(),"subagent","superagent"]:[...unique.keys()],
-    limits:desktopKernelLimits(agent,context,internalOutputCap(modelsDevCache,ctx.provider,model.modelId,assistant.maxTokens || 4096),unique.size>0)});
+  const baseLimits=desktopKernelLimits(agent,context,internalOutputCap(modelsDevCache,ctx.provider,model.modelId,assistant.maxTokens || 4096),unique.size>0);
+  const limits=group?.maxSteps ? {...baseLimits,maxSteps:group.maxSteps,maxRequests:Math.max(baseLimits.maxRequests ?? 1,group.maxSteps)} : baseLimits;
+  const builtinToolNames=agent && !group?.disableBuiltins ? ["subagent","superagent"] : [];
+  rootId=runtime.create({model:model.modelId,input:last.content || "[附件]",history,tools:[...unique.keys(),...inlineTools.keys(),...builtinToolNames],limits});
   const initial=runtime.inspect(rootId);
   initial.messages[initial.messages.length-1].native=last.native;
   runtime.store.save(initial);
@@ -224,7 +242,7 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
   let run:Run;
   let plannerUsage={inputTokens:0,outputTokens:0};
   try {
-    if(plannerTarget && shouldPlan(orchestrator,conversation)) {
+    if(!group && plannerTarget && shouldPlan(orchestrator,conversation)) {
       sink({kind:"engine_status",status:{busy:true,phase:"planning",startedAt:Date.now()}});
       const target=plannerTarget;
       const planner=runtimeFor(ctx,target,{store:kernelStore(),tools:tools.filter(t=>t.readOnly),modelSlots,backgroundModelSlots,toolScheduler,

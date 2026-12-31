@@ -51,6 +51,7 @@ import { getRunPlanProjection } from "../../agent-loop/plan-projection";
 import type { AgentRunEventPageDto, AgentRunListDto, AgentRunPushDto, RunProjectionDto } from "../../agent-loop/types";
 import { recordApprovalDecision } from "../../agent-loop/run-tracker";
 import { getRunRecovery, type AgentRunRecoveryDto } from "../../agent-loop/run-recovery";
+import { applyGroupCommand, clearGroupPlan, confirmGroupPlanWithConversation, createGroupConversation, deleteGroupTemplate, listGroupTemplates, patchGroupChat, pauseSubAgent, prepareGroupTasksRun, renameGroupTemplate, retryFailedSubAgents, saveGroupTemplate, setGroupTasks } from "../../group-chat/run";
 import { createSchedule, deleteSchedule, listSchedules, updateSchedule } from "../../agent-loop/schedule-store";
 
 /** 生命周期 L2:恢复消息的模型面固定文本(用户可见气泡同文案)。 */
@@ -379,6 +380,37 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
     }
   }
 
+  if (path === "conversations/group" && request.method === "POST") {
+    const body = await readJson<{ members?: unknown; title?: unknown; systemPrompt?: unknown; reviewerReviewsPlan?: unknown }>(request);
+    const created = createGroupConversation(body ?? {});
+    if (!created.conversation) return error(created.error ?? "Failed to create group chat", 400);
+    const conv = created.conversation;
+    broadcastConversation(conv);
+    broadcastList();
+    return json({ id: conv.id, conversation: toSnapshotConversationDto(conv, false, Infinity) }, { status: 201 });
+  }
+  if (path === "group-templates" && request.method === "GET") return json({ templates: listGroupTemplates() });
+  if (path === "group-templates" && request.method === "POST") {
+    const body = await readJson<{ id?: unknown; name?: unknown; members?: unknown }>(request);
+    const saved = saveGroupTemplate(body ?? {});
+    if (!saved.template) return error(saved.error ?? "Failed to save template", 400);
+    return json({ template: saved.template }, { status: 201 });
+  }
+  const groupTemplateRoute = path.match(/^group-templates\/([^/]+)$/);
+  if (groupTemplateRoute) {
+    const templateId = groupTemplateRoute[1]!;
+    if (request.method === "PATCH") {
+      const body = await readJson<{ name?: unknown }>(request);
+      const renamed = renameGroupTemplate(templateId, body?.name);
+      if (!renamed.template) return error(renamed.error ?? "Template not found", renamed.error === "Template not found" ? 404 : 400);
+      return json({ template: renamed.template });
+    }
+    if (request.method === "DELETE") {
+      if (!deleteGroupTemplate(templateId)) return error("Template not found", 404);
+      return new Response(null, { status: 204 });
+    }
+  }
+
   const conversationRoute = path.match(/^conversations\/([^/]+)(?:\/(.*))?$/);
   if (conversationRoute) {
     const conversationId = conversationRoute[1];
@@ -408,6 +440,52 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
     // 清出(否则另一请求 checkout 会装出第二实例,并发修改互相丢失)。try/finally 配对。
     checkoutConversation(conversation.id);
     try { // 块内 300+ 行保持原缩进(纯搬迁最小 diff),与结尾 } finally 配对
+
+    if (sub === "group" && request.method === "GET") return json({ group: conversation.group ?? null });
+    if (sub === "group" && request.method === "PATCH") {
+      const body = await readJson<{ members?: unknown; reviewerReviewsPlan?: unknown }>(request);
+      const patched = patchGroupChat(conversation, body ?? {});
+      if (!patched.ok) return error(patched.error ?? "Failed to update group chat", 400);
+      return json({ group: conversation.group ?? null });
+    }
+    if (sub === "group/confirm" && request.method === "POST") {
+      const body = await readJson<{ editedPlan?: string | null; tasks?: unknown }>(request);
+      const confirmed = confirmGroupPlanWithConversation(conversation, body?.editedPlan, body?.tasks);
+      if (!confirmed.ok) return error(confirmed.error ?? "Failed to confirm plan", confirmed.status ?? 400);
+      void generateAnswer(conversation);
+      return json({ status: "executing", group: conversation.group ?? null }, { status: 202 });
+    }
+    if (sub === "group/tasks" && request.method === "POST") {
+      const body = await readJson<Record<string, unknown> | unknown[]>(request);
+      const tasks = Array.isArray(body) ? body : (body as Record<string, unknown> | null)?.tasks;
+      if (!Array.isArray(tasks)) return error("tasks must be an array", 400);
+      if (!setGroupTasks(conversation, tasks)) return error("Not a group conversation", 400);
+      return json({ group: conversation.group ?? null });
+    }
+    if (sub === "group/tasks/run" && request.method === "POST") {
+      const prepared = prepareGroupTasksRun(conversation);
+      if (!prepared.ok) return error(prepared.error ?? "Cannot run tasks", prepared.status ?? 400);
+      void generateAnswer(conversation);
+      return json({ status: "executing", group: conversation.group ?? null }, { status: 202 });
+    }
+    if (sub === "group/retry" && request.method === "POST") {
+      const retried = retryFailedSubAgents(conversation);
+      if (!retried.ok) return error(retried.error ?? "Cannot retry", retried.status ?? 400);
+      void generateAnswer(conversation);
+      return json({ status: "executing", group: conversation.group ?? null }, { status: 202 });
+    }
+    if (sub === "group/clear" && request.method === "POST") {
+      if (generating.has(conversation.id)) { abortGeneration(conversation.id, "interrupted"); generating.delete(conversation.id); }
+      clearGroupPlan(conversation);
+      return json({ group: conversation.group ?? null });
+    }
+    if ((sub === "group/pause" || sub === "group/resume") && request.method === "POST") {
+      const body = await readJson<{ agentId?: string }>(request);
+      const agentId = String(body?.agentId ?? "").trim();
+      if (!agentId) return error("agentId is required", 400);
+      if (!pauseSubAgent(conversation, agentId, sub === "group/pause")) return error("Sub agent not found", 404);
+      return json({ group: conversation.group ?? null });
+    }
 
     // I-2:REST 详情保持全量(导出/分享/轮询兜底依赖完整数据),但同样附带 stamp 清单,
     // 客户端 detail 因此永远有清单可参与后续窗口化快照的前缀合并。
@@ -464,6 +542,29 @@ export async function handleConversationRoutes(request: Request, url: URL, path:
         return error("已有压缩正在进行，请稍候", 409, "compress_in_progress");
       }
       const body = messagesBody ?? {};
+      if (conversation.group) {
+        const commandText = textFromParts((body.parts ?? []) as MessagePart[]);
+        const outcome = applyGroupCommand(conversation, commandText);
+        if (outcome.handled) {
+          if (outcome.status && outcome.status >= 400) return error(outcome.error ?? "Group command failed", outcome.status);
+          if (outcome.action === "stop" || outcome.action === "clear") {
+            abortGeneration(conversation.id, "interrupted");
+            generating.delete(conversation.id);
+            holdMessageQueue(conversation.id);
+            cancelWaitingQueuedMessages(conversation.id);
+            broadcastConversation(conversation);
+            return json({ status: "group_command", command: outcome.command, action: outcome.action, group: outcome.group ?? conversation.group ?? null });
+          }
+          if (outcome.action === "start" || outcome.action === "retry") {
+            broadcastConversation(conversation);
+            void generateAnswer(conversation);
+            return json({ status: "group_command", command: outcome.command, action: outcome.action, group: outcome.group ?? conversation.group ?? null }, { status: 202 });
+          }
+          broadcastConversation(conversation);
+          return json({ status: "group_command", command: outcome.command, action: outcome.action, group: outcome.group ?? conversation.group ?? null });
+        }
+      }
+
       const mode=conversation.conversationKind === "chat" ? "chat" : body.executionMode ?? conversation.executionMode ?? "agent";
       const assistant = findAssistant(conversation.assistantId);
       const modelPreset=effectiveAgentModelPreset(assistant.agentModelPreset,Boolean(conversation.workspaceId),mode);

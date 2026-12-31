@@ -5,6 +5,9 @@ import type { MediaGenerationProviderType, Settings } from "./settings";
 import type { MessagePart } from "./parts";
 import type { ToolBoundaryObserver } from "../tool-boundary";
 import type { SandboxConnectionConfig } from "../../workspace/sandbox/config";
+import type { GroupChat } from "./group";
+
+export * from "./group";
 
 export * from "./parts";
 export * from "./dto";
@@ -335,6 +338,10 @@ export interface Message {
    *  历史的摘要/边界,组装请求时从最后一条检查点开始取。随安卓备份双向透传;聊天引擎另用
    *  会话级 contextBoundaryMessageId 表达窗口起点(见 Conversation)。 */
   isContextCheckpoint?: boolean;
+  /** 群聊(多 Agent)消息归属(对齐 DC agentId/agentName)。普通会话缺省。 */
+  agentId?: string;
+  agentName?: string;
+  agentRole?: string;
 }
 
 export interface MessageNode {
@@ -423,6 +430,8 @@ export interface Conversation {
    *  只影响编码窗口,不删任何历史;跨端导出不写该列(安卓靠消息级 isContextCheckpoint,
    *  Kelivo 导出维持既有 truncate_index=-1 口径)。 */
   contextBoundaryMessageId?: string | null;
+  /** 群聊配置(PC 自有库列 group_chat)。普通会话缺省/null。 */
+  group?: GroupChat | null;
 }
 
 // ----- 工作区(agent 模式)领域模型 -----
@@ -779,6 +788,7 @@ export interface PcConversationRow {
   workspace_cwd?: string | null;
   engine_compactions?: string | null;
   context_boundary_message_id?: string | null;
+  group_chat?: string | null;
 }
 export interface PcMessageNodeRow {
   id: string;

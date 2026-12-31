@@ -989,19 +989,18 @@ function ChatInputInner({
           {attachments.length > 0 ? (
             // issue #51:附件多且文件名长时,无界 flex-wrap 把 textarea 挤出可视区。
             // 限高两行 chip + 区内滚动,输入框本体高度不受附件数量影响。
-            <div className="flex max-h-[68px] flex-wrap gap-2 overflow-y-auto px-2 pt-1">
+            <div className="flex max-h-[72px] flex-wrap items-center gap-2 overflow-y-auto px-2 pt-1">
               {attachments.map((part, index) => {
                 const key = `${part.type}-${index}`;
                 return (
                   <div
                     key={key}
-                    className="group inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-background/80 px-2 py-1 text-xs"
+                    className="group inline-flex max-w-[280px] items-center gap-1 rounded-xl border bg-background/80 px-2 py-1 text-xs"
                   >
                     {part.type === "image" ? (
                       <img
                         alt="upload"
-                        className="size-5 rounded object-cover"
-                        src={resolveFileUrl(part.url)}
+                        className="h-auto max-h-14 w-auto max-w-[180px] rounded-md object-contain"
                       />
                     ) : (
                       partIcon(part)

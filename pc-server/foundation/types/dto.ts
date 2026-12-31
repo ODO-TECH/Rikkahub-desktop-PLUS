@@ -146,6 +146,8 @@ export type ConversationListDto = {
   isGenerating: boolean;
   /** 工作区归属(agent 模式):null = 对话模式。容器层按此分流会话列表。 */
   workspaceId: string | null;
+  /** 群聊配置(普通会话 null)。 */
+  group?: Conversation["group"];
 };
 
 /** 工作区(agent 模式):workspaces 路由的元素。status 为运行时计算(missing=根目录丢失/远程绑定失效)。 */

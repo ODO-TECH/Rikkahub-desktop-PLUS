@@ -16,4 +16,7 @@ export interface UIMessage {
   modelId?: string | null;
   usage?: TokenUsage | null;
   translation?: string | null;
+  agentId?: string | null;
+  agentName?: string | null;
+  agentRole?: "MAIN" | "REVIEWER" | "SUB" | null;
 }

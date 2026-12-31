@@ -79,7 +79,8 @@ export function ensureConversationTables(db: InstanceType<typeof Database>): voi
       execution_mode TEXT NOT NULL DEFAULT 'agent',
       conversation_kind TEXT NOT NULL DEFAULT 'agent',
       context_boundary_message_id TEXT,
-      tool_activation    TEXT
+      tool_activation    TEXT,
+      group_chat         TEXT
     );
     CREATE TABLE IF NOT EXISTS pc_message_node (
       id              TEXT PRIMARY KEY NOT NULL,
@@ -179,6 +180,18 @@ function ensureConversationContextBoundaryColumn(db: InstanceType<typeof Databas
   }
 }
 
+/** 群聊配置列(会话级 JSON,可空)。老库补列,幂等,失败仅告警。仅存 PC 自有库。 */
+function ensureConversationGroupColumn(db: InstanceType<typeof Database>): void {
+  try {
+    const cols = db.prepare("PRAGMA table_info(pc_conversation)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "group_chat")) {
+      db.exec("ALTER TABLE pc_conversation ADD COLUMN group_chat TEXT");
+    }
+  } catch (err) {
+    console.warn("[conv-db] 会话群聊列迁移失败(群聊功能暂不可用,下次启动重试)", err);
+  }
+}
+
 function dropTruncateIndexColumnIfPresent(db: InstanceType<typeof Database>): void {  try {
     const cols = db.prepare("PRAGMA table_info(pc_conversation)").all() as { name: string }[];
     if (cols.some((c) => c.name === "truncate_index")) {
@@ -213,6 +226,7 @@ function openConversationsDbUnsafe(): InstanceType<typeof Database> {
     ensureConversationEngineCompactionsColumn(db);
     ensureConversationToolActivationColumn(db);
     ensureConversationContextBoundaryColumn(db);
+    ensureConversationGroupColumn(db);
     if (!(db.query("PRAGMA table_info(pc_conversation)").all() as {name:string}[]).some(c => c.name === "execution_mode")) db.exec("ALTER TABLE pc_conversation ADD COLUMN execution_mode TEXT NOT NULL DEFAULT 'agent'");
     if (!(db.query("PRAGMA table_info(pc_conversation)").all() as {name:string}[]).some(c => c.name === "conversation_kind")) db.exec("ALTER TABLE pc_conversation ADD COLUMN conversation_kind TEXT NOT NULL DEFAULT 'agent'");
     ensureMessageFtsTable(db);
@@ -273,11 +287,22 @@ export function loadConversationMetasFromDb(db: InstanceType<typeof Database>): 
     workspaceCwd: row.workspace_cwd ?? null,
     engineCompactions: safeParseJsonArray(row.engine_compactions),
     contextBoundaryMessageId: row.context_boundary_message_id ?? null,
+    group: safeParseGroupChat(row.group_chat),
   }));
 }
 
 /** engine_compactions 列(JSON 数组)解析:空/损坏/非数组回 null(= 无压缩记录)。
  *  read-queries.ts 复用本函数(同口径),不再私有复制。 */
+export function safeParseGroupChat(text: string | null | undefined): Conversation["group"] {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as Conversation["group"];
+    return parsed && typeof parsed === "object" && Array.isArray(parsed.members) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function safeParseJsonArray(text: string | null | undefined): JsonValue[] | null {
   if (!text) return null;
   try {
@@ -427,11 +452,11 @@ function safeParseStringArray(raw: string): string[] {
 // 该会话全部节点行被级联清空。流式期间每 200ms flush 都 upsert 会话行,等于整个流式期间
 // 磁盘上只剩正在补写的脏节点;流式中途进程死亡 = 会话历史永久丢失。
 const UPSERT_CONVERSATION_SQL =
-  "INSERT INTO pc_conversation (id, assistant_id, title, system_prompt, suggestions, is_pinned, create_at, update_at, mode_injection_ids, lorebook_ids, workspace_id, workspace_cwd, engine_compactions, execution_mode, conversation_kind, context_boundary_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+  "INSERT INTO pc_conversation (id, assistant_id, title, system_prompt, suggestions, is_pinned, create_at, update_at, mode_injection_ids, lorebook_ids, workspace_id, workspace_cwd, engine_compactions, execution_mode, conversation_kind, context_boundary_message_id, group_chat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
   "ON CONFLICT(id) DO UPDATE SET assistant_id = excluded.assistant_id, title = excluded.title, system_prompt = excluded.system_prompt, " +
   "suggestions = excluded.suggestions, is_pinned = excluded.is_pinned, create_at = excluded.create_at, update_at = excluded.update_at, " +
   "mode_injection_ids = excluded.mode_injection_ids, lorebook_ids = excluded.lorebook_ids, workspace_id = excluded.workspace_id, workspace_cwd = excluded.workspace_cwd, " +
-  "conversation_kind = excluded.conversation_kind, execution_mode = excluded.execution_mode, engine_compactions = excluded.engine_compactions, context_boundary_message_id = excluded.context_boundary_message_id";
+  "conversation_kind = excluded.conversation_kind, execution_mode = excluded.execution_mode, engine_compactions = excluded.engine_compactions, context_boundary_message_id = excluded.context_boundary_message_id, group_chat = excluded.group_chat";
 
 const UPSERT_NODE_SQL =
   "INSERT INTO pc_message_node (id, conversation_id, node_index, messages, select_index) VALUES (?, ?, ?, ?, ?) " +
@@ -456,6 +481,7 @@ export function upsertConversationRowInto(db: InstanceType<typeof Database>, con
     conv.executionMode ?? "agent",
     conv.conversationKind ?? "agent",
     conv.contextBoundaryMessageId ?? null,
+    conv.group ? JSON.stringify(conv.group) : null,
   );
 }
 
@@ -688,7 +714,8 @@ export function migrateConversationsIntoDb(db: InstanceType<typeof Database>, co
         conv.engineCompactions?.length ? JSON.stringify(conv.engineCompactions) : null,
         conv.executionMode ?? "agent",
     conv.conversationKind ?? "agent",
-    conv.contextBoundaryMessageId ?? null,
+        conv.contextBoundaryMessageId ?? null,
+        conv.group ? JSON.stringify(conv.group) : null,
       );
       deleteNodes.run(conv.id);
       for (let i = 0; i < (conv.messages ?? []).length; i += 1) {
@@ -921,6 +948,7 @@ export function toListDto(conversation: Conversation, isGenerating: boolean): Co
     workspaceId: conversation.workspaceId ?? null,
     conversationKind: conversation.conversationKind ?? "agent",
     executionMode: conversation.executionMode ?? "agent",
+    group: conversation.group ?? null,
   };
 }
 

@@ -25,6 +25,7 @@ import {
   Square,
   Trash2,
   X,
+  Users,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { SettingsLink } from "~/components/settings/settings-link";
@@ -168,6 +169,7 @@ export interface ConversationSidebarProps {
   onDelete?: (id: string) => Promise<void>;
   onDeleteMany?: (ids: string[]) => Promise<void>;
   onCreateConversation?: (mode?: "agent" | "chat") => void;
+  onCreateGroupChat?: () => void;
   /** 当前容器的主新建类型:对话标签固定纯对话,工作区标签默认 Agent。 */
   newConversationKind?: "agent" | "chat";
   webAuthEnabled?: boolean;
@@ -587,6 +589,7 @@ export const ConversationSidebar = React.memo(
     onDelete,
     onDeleteMany,
     onCreateConversation,
+    onCreateGroupChat,
     newConversationKind = "agent",
     webAuthEnabled = false,
   }: ConversationSidebarProps) => {
@@ -919,6 +922,10 @@ export const ConversationSidebar = React.memo(
                     <DropdownMenuItem onSelect={() => onCreateConversation?.("chat")}>
                       <MessageSquare className="size-4" />
                       纯对话
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => onCreateGroupChat?.()}>
+                      <Users className="size-4" />
+                      群聊（多 Agent）
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
