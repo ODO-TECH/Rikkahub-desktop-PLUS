@@ -380,12 +380,13 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("extensions/ssh", "ssh.output"),
   row("extensions/sandbox", "sandbox.connection", { keywords: "cloud_sandbox" }),
   row("extensions/sandbox", "sandbox.name", { keywords: "cloud_sandbox" }),
+  row("extensions/sandbox", "sandbox.status_label"),
 
   // 个性化
-  row("preferences/interface", "general.font_title"),
-  row("preferences/interface", "general.ui_font"),
-  row("preferences/interface", "general.chat_font"),
-  row("preferences/interface", "general.ui_font_size", { keywords: "font_size" }),
+  row("preferences/theme", "general.font_title"),
+  row("preferences/theme", "general.ui_font"),
+  row("preferences/theme", "general.chat_font"),
+  row("preferences/theme", "general.ui_font_size", { keywords: "font_size" }),
   row("preferences/general", "general.opt.send_on_enter", { keywords: "send_on_enter" }),
   row("preferences/general", "hotkeys.actions.newConversation"),
   row("preferences/general", "hotkeys.actions.prevConversation"),

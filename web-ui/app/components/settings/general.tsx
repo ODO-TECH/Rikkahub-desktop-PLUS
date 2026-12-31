@@ -1,19 +1,13 @@
-// components/settings/general.tsx — 偏好设置 › 界面(对话显示 + 字体字号)与个人资料。
-// 长文本/托盘/快捷键已拆到 preferences-general.tsx;主题在 theme.tsx。全部经 lib/settings-patch 只提交改动字段。
+// components/settings/general.tsx — 偏好设置 › 界面(对话显示)与个人资料。
+// 字体字号在 theme.tsx;长文本/托盘/快捷键已拆到 preferences-general.tsx。全部经 lib/settings-patch 只提交改动字段。
 
-import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AvatarCropper } from "~/components/avatar-cropper";
-import { FontPickerPair } from "~/components/font-picker";
-import { CHAT_CJK_OVERRIDE_FAMILY, UI_CJK_OVERRIDE_FAMILY } from "~/lib/font-chain";
-import { Button } from "~/components/ui/button";
-import { Slider } from "~/components/ui/slider";
 import { patchDisplay, saveDisplayPatch } from "~/lib/settings-patch";
 import type { AssistantAvatar, Settings } from "~/types";
 import {
   InlineEditText,
-  SettingsField,
   SettingsGroup,
   SettingsRows,
   SettingsStack,
@@ -43,9 +37,6 @@ const DISPLAY_TOGGLES = [
   // 关掉后模型不再发布新计划,但历史里已写下的计划照常显示(面板读消息流,不读开关)。
   ["planPanel", "settings:general.opt.plan_panel", "settings:general.opt.plan_panel_hint"],
 ] as const;
-
-const FONT_PREVIEW_FALLBACK =
-  '"Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif';
 
 /** 通用 › 个人资料:头像 + 昵称。分节纵排(标题在上、内容在下),头像点按即换,
  *  昵称行内编辑(显式提交,不走防抖自动保存)。不用 SettingsRow 的左右分栏——
@@ -91,19 +82,10 @@ export function ProfileSection({ settings }: PageProps) {
   );
 }
 
-/** 偏好设置 › 界面:对话区显示开关 + 字体与字号。 */
+/** 偏好设置 › 界面:对话区显示开关。字体与字号已移到主题页。 */
 export function InterfaceSection({ settings }: PageProps) {
   const { t } = useTranslation();
   const display = settings.displaySetting;
-
-  // 界面字号滑块的本地镜像值。受控 Slider 的 value 若等 POST→SSE 往返才更新,松手时 thumb 会
-  // 被旧 value 弹回(用户体验为"拖过去又弹回来")。改用:onValueChange 只动本地(立即跟随),
-  // onValueCommit(松手)才提交后端。display 变化时(重置按钮 / SSE 推送 / Ctrl+滚轮)同步回本地。
-  const uiFontSizeValue = display.uiFontSize ?? 1;
-  const [uiFontSlider, setUiFontSlider] = React.useState(uiFontSizeValue);
-  React.useEffect(() => {
-    setUiFontSlider(uiFontSizeValue);
-  }, [uiFontSizeValue]);
 
   return (
     <SettingsStack>
@@ -125,75 +107,6 @@ export function InterfaceSection({ settings }: PageProps) {
             onCheckedChange={(checked) => patchDisplay({ collapseAllSteps: checked })}
           />
         </SettingsRows>
-      </SettingsGroup>
-
-      <SettingsGroup title={t("settings:general.font_title")} fields>
-        <div className="grid gap-5 md:grid-cols-2">
-          <FontPickerPair
-            label={t("settings:general.ui_font")}
-            enValue={textValue(display.uiFontFamily)}
-            cjkValue={textValue(display.uiFontFamilyCjk)}
-            fallbackFamily={FONT_PREVIEW_FALLBACK}
-            cjkOverrideFamily={UI_CJK_OVERRIDE_FAMILY}
-            onChangeEn={(value, family) =>
-              patchDisplay({ uiFontFamily: value, uiFontFamilyCss: family })
-            }
-            onChangeCjk={(value, family) =>
-              patchDisplay({ uiFontFamilyCjk: value, uiFontFamilyCjkCss: family })
-            }
-          />
-          {/* 预览兜底固定为默认链,不跟随界面字体——否则改界面字体时对话预览块跟着变,
-              用户会误以为两个设置联动(内测反馈)。未设对话字体时实际聊天区仍继承界面字体。 */}
-          <FontPickerPair
-            label={t("settings:general.chat_font")}
-            enValue={textValue(display.chatFontFamily)}
-            cjkValue={textValue(display.chatFontFamilyCjk)}
-            fallbackFamily={FONT_PREVIEW_FALLBACK}
-            cjkOverrideFamily={CHAT_CJK_OVERRIDE_FAMILY}
-            onChangeEn={(value, family) =>
-              patchDisplay({ chatFontFamily: value, chatFontFamilyCss: family })
-            }
-            onChangeCjk={(value, family) =>
-              patchDisplay({ chatFontFamilyCjk: value, chatFontFamilyCjkCss: family })
-            }
-          />
-        </div>
-        <SettingsField
-          label={t("settings:general.ui_font_size")}
-          hint={t("settings:general.ui_font_size_hint")}
-          trailing={
-            <>
-              <span className="text-xs tabular-nums text-[var(--ds-text-secondary)]">
-                {Math.round(uiFontSlider * 100)}%
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="compact"
-                disabled={(display.uiFontSize ?? null) === null}
-                onClick={() => patchDisplay({ uiFontSize: null })}
-              >
-                {t("settings:general.reset")}
-              </Button>
-            </>
-          }
-        >
-          <Slider
-            value={[uiFontSlider]}
-            min={0.85}
-            max={1.8}
-            step={0.01}
-            aria-label={t("settings:general.ui_font_size")}
-            onValueChange={(value) => setUiFontSlider(value[0])}
-            onValueCommit={(value) => {
-              const next = value[0];
-              // 1.00 视为"默认",存 null 以保持根字号完全等同于浏览器默认,
-              // 避免任何浮点误差引入的默认态视觉偏差。
-              const normalized = Math.abs(next - 1) < 0.001 ? null : Number(next.toFixed(2));
-              patchDisplay({ uiFontSize: normalized });
-            }}
-          />
-        </SettingsField>
       </SettingsGroup>
     </SettingsStack>
   );

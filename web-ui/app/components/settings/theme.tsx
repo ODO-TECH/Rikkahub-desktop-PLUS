@@ -1,4 +1,4 @@
-// components/settings/theme.tsx — 偏好设置 › 主题:明暗模式、内置主题色与自定义主题。
+// components/settings/theme.tsx — 偏好设置 › 主题:明暗模式、内置主题色、自定义主题与字体字号。
 // 侧栏底栏原有的主题菜单(颜色模式 / 主题色 / 自定义主题)整体搬进设置,侧栏不再露出入口。
 
 import * as React from "react";
@@ -7,8 +7,12 @@ import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { CustomThemeDialog } from "~/components/custom-theme-dialog";
+import { FontPickerPair } from "~/components/font-picker";
+import { CHAT_CJK_OVERRIDE_FAMILY, UI_CJK_OVERRIDE_FAMILY } from "~/lib/font-chain";
 import { Button } from "~/components/ui/button";
 import { SegmentedControl } from "~/components/ui/segmented-tabs";
+import { Slider } from "~/components/ui/slider";
+import { patchDisplay } from "~/lib/settings-patch";
 import {
   BUILTIN_COLOR_THEMES,
   useTheme,
@@ -17,10 +21,13 @@ import {
   type UserTheme,
 } from "~/components/theme-provider";
 import {
+  SettingsField,
   SettingsGroup,
   SettingsRows,
   SettingsStack,
+  textValue,
 } from "~/components/settings/shared";
+import type { SettingsSectionProps } from "~/components/settings/settings-registry";
 import { cn } from "~/lib/utils";
 
 const THEME_LABELS: Record<string, string> = {
@@ -43,10 +50,22 @@ const THEME_PREVIEW: Record<string, [string, string]> = {
 
 const MODE_OPTIONS: ThemeMode[] = ["system", "light", "dark"];
 
-export function ThemeSection() {
+const FONT_PREVIEW_FALLBACK =
+  '"Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif';
+
+export function ThemeSection({ settings }: SettingsSectionProps) {
   const { t } = useTranslation();
   const { theme, setTheme, colorTheme, setColorTheme, userThemes, addUserTheme, updateUserTheme, deleteUserTheme } =
     useTheme();
+  const display = settings.displaySetting;
+  // 界面字号滑块的本地镜像值。受控 Slider 的 value 若等 POST→SSE 往返才更新,松手时 thumb 会
+  // 被旧 value 弹回(用户体验为"拖过去又弹回来")。改用:onValueChange 只动本地(立即跟随),
+  // onValueCommit(松手)才提交后端。display 变化时(重置按钮 / SSE 推送 / Ctrl+滚轮)同步回本地。
+  const uiFontSizeValue = display.uiFontSize ?? 1;
+  const [uiFontSlider, setUiFontSlider] = React.useState(uiFontSizeValue);
+  React.useEffect(() => {
+    setUiFontSlider(uiFontSizeValue);
+  }, [uiFontSizeValue]);
   const [editor, setEditor] = React.useState<{
     open: boolean;
     mode: "create" | "edit";
@@ -182,6 +201,75 @@ export function ThemeSection() {
             })}
           </SettingsRows>
         )}
+      </SettingsGroup>
+
+      <SettingsGroup title={t("settings:general.font_title")} fields>
+        <div className="grid gap-5 md:grid-cols-2">
+          <FontPickerPair
+            label={t("settings:general.ui_font")}
+            enValue={textValue(display.uiFontFamily)}
+            cjkValue={textValue(display.uiFontFamilyCjk)}
+            fallbackFamily={FONT_PREVIEW_FALLBACK}
+            cjkOverrideFamily={UI_CJK_OVERRIDE_FAMILY}
+            onChangeEn={(value, family) =>
+              patchDisplay({ uiFontFamily: value, uiFontFamilyCss: family })
+            }
+            onChangeCjk={(value, family) =>
+              patchDisplay({ uiFontFamilyCjk: value, uiFontFamilyCjkCss: family })
+            }
+          />
+          {/* 预览兜底固定为默认链,不跟随界面字体——否则改界面字体时对话预览块跟着变,
+              用户会误以为两个设置联动(内测反馈)。未设对话字体时实际聊天区仍继承界面字体。 */}
+          <FontPickerPair
+            label={t("settings:general.chat_font")}
+            enValue={textValue(display.chatFontFamily)}
+            cjkValue={textValue(display.chatFontFamilyCjk)}
+            fallbackFamily={FONT_PREVIEW_FALLBACK}
+            cjkOverrideFamily={CHAT_CJK_OVERRIDE_FAMILY}
+            onChangeEn={(value, family) =>
+              patchDisplay({ chatFontFamily: value, chatFontFamilyCss: family })
+            }
+            onChangeCjk={(value, family) =>
+              patchDisplay({ chatFontFamilyCjk: value, chatFontFamilyCjkCss: family })
+            }
+          />
+        </div>
+        <SettingsField
+          label={t("settings:general.ui_font_size")}
+          hint={t("settings:general.ui_font_size_hint")}
+          trailing={
+            <>
+              <span className="text-xs tabular-nums text-[var(--ds-text-secondary)]">
+                {Math.round(uiFontSlider * 100)}%
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                disabled={(display.uiFontSize ?? null) === null}
+                onClick={() => patchDisplay({ uiFontSize: null })}
+              >
+                {t("settings:general.reset")}
+              </Button>
+            </>
+          }
+        >
+          <Slider
+            value={[uiFontSlider]}
+            min={0.85}
+            max={1.8}
+            step={0.01}
+            aria-label={t("settings:general.ui_font_size")}
+            onValueChange={(value) => setUiFontSlider(value[0])}
+            onValueCommit={(value) => {
+              const next = value[0];
+              // 1.00 视为"默认",存 null 以保持根字号完全等同于浏览器默认,
+              // 避免任何浮点误差引入的默认态视觉偏差。
+              const normalized = Math.abs(next - 1) < 0.001 ? null : Number(next.toFixed(2));
+              patchDisplay({ uiFontSize: normalized });
+            }}
+          />
+        </SettingsField>
       </SettingsGroup>
 
       <CustomThemeDialog
