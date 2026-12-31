@@ -141,9 +141,9 @@ export const SETTINGS_NAV = [
   },
 
   // ─── 关于 ───
-  { id: "about", labelKey: "settings:nav.about", icon: Info, group: "about" },
   { id: "usage", labelKey: "settings:nav.usage", icon: ChartNoAxesColumn, group: "about" },
   { id: "logs", labelKey: "settings:nav.logs", icon: ListChecks, group: "about" },
+  { id: "about", labelKey: "settings:nav.about", icon: Info, group: "about" },
   { id: "donate", labelKey: "settings:nav.donate", icon: Heart, group: "about" },
 ] as const satisfies readonly SettingsNavItem[];
 

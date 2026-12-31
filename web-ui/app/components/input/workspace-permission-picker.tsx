@@ -4,18 +4,22 @@ import { Check, ChevronDown, Shield, ShieldAlert, ShieldCheck } from "lucide-rea
 import { toast } from "sonner";
 
 import { Button } from "~/components/ui/button";
+import { Switch } from "~/components/ui/switch";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { extractErrorMessage } from "~/lib/error";
+import { patchSettingsLocal } from "~/lib/settings-patch";
 import { cn } from "~/lib/utils";
 import api from "~/services/api";
 import { loadSandboxStatus, type SandboxStatusDto } from "~/lib/sandbox-status";
 import { usePaneContainer } from "~/components/workspace/pane-container-context";
 import { CHAT_CONTAINER } from "~/stores/container-tabs-store";
+import { useSettingsStore } from "~/stores/app-store";
 import { useWorkspaceStore } from "~/stores/workspace-store";
 import type { WorkspaceDto } from "~/types";
 
@@ -45,6 +49,10 @@ export function WorkspacePermissionPicker({ className }: { className?: string })
   );
   const refresh = useWorkspaceStore((state) => state.refresh);
   const [saving, setSaving] = React.useState(false);
+  // 自动审批是全局开关（对齐安卓 enableToolAutoApproval），但在 Agent 的权限档位里
+  // 就近展示并切换，省得为了改它跳去设置页。
+  const autoApproval = useSettingsStore((state) => state.settings?.enableToolAutoApproval !== false);
+  const [savingAutoApproval, setSavingAutoApproval] = React.useState(false);
   const [sandbox, setSandbox] = React.useState<SandboxStatusDto | null>(null);
 
   // 系统沙盒状态按需拉取（展开下拉时）：它是部署级的实情，与工作区档位无关，
@@ -71,6 +79,23 @@ export function WorkspacePermissionPicker({ className }: { className?: string })
       toast.error(extractErrorMessage(err, t("workspace_permission.save_failed")));
     } finally {
       setSaving(false);
+    }
+  };
+  const applyAutoApproval = async (enabled: boolean) => {
+    if (savingAutoApproval || enabled === autoApproval) return;
+    const previous = autoApproval;
+    setSavingAutoApproval(true);
+    patchSettingsLocal({ enableToolAutoApproval: enabled });
+    try {
+      await api.post("settings/default-models", { enableToolAutoApproval: enabled });
+    } catch (err) {
+      patchSettingsLocal((current) => ({
+        enableToolAutoApproval:
+          current.enableToolAutoApproval === enabled ? previous : current.enableToolAutoApproval,
+      }));
+      toast.error(extractErrorMessage(err, t("workspace_permission.auto_approval_save_failed")));
+    } finally {
+      setSavingAutoApproval(false);
     }
   };
 
@@ -102,6 +127,22 @@ export function WorkspacePermissionPicker({ className }: { className?: string })
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-72">
+        <div className="flex items-start gap-2.5 px-2 py-2">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm">{t("workspace_permission.auto_approval")}</div>
+            <div className="text-xs text-muted-foreground">
+              {t("workspace_permission.auto_approval_hint")}
+            </div>
+          </div>
+          <Switch
+            checked={autoApproval}
+            disabled={savingAutoApproval}
+            onCheckedChange={(checked) => void applyAutoApproval(checked)}
+            aria-label={t("workspace_permission.auto_approval")}
+          />
+        </div>
+        <DropdownMenuSeparator />
         <SandboxStateLine status={sandbox} />
         {PRESETS.map(({ value, icon: Icon }) => (
           <DropdownMenuItem key={value} onSelect={() => void applyPreset(value)}>
