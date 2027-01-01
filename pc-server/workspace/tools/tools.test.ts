@@ -3,15 +3,16 @@
 // edit 的 BOM/CRLF 往返与错误文案、read 的截断续读提示、write 回执、
 // mutation queue 串行化、truncate 边界、bash 冒烟(本机有 bash 才跑)。
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createBashTool } from "./bash";
-import { createEditTool, prepareEditArguments } from "./edit";
+import { createEditTool, prepareEditArguments, type EditOperations } from "./edit";
+import { HashlineError } from "../ops/hashline";
 import { createReadTool } from "./read";
 import { createWriteTool } from "./write";
-import { withFileMutationQueue } from "./file-mutation-queue";
+import { withFileMutationQueue, withFileMutationQueues } from "./file-mutation-queue";
 import { getShellConfig } from "./shell";
 import { truncateHead, truncateTail } from "./truncate";
 import type { ToolTextContent } from "./types";
@@ -20,6 +21,12 @@ const dir = mkdtempSync(join(tmpdir(), "rkh-pi-tools-"));
 
 function textOf(result: { content: Array<{ type: string }> }): string {
   return (result.content.filter((c) => c.type === "text") as ToolTextContent[]).map((c) => c.text).join("\n");
+}
+
+function tagOf(text: string): string {
+  const match = /^\[.*#([0-9a-f]{4})\]$/im.exec(text);
+  if (!match) throw new Error(`missing Hashline tag in: ${text}`);
+  return match[1]!;
 }
 
 describe("read(pi 语义)", () => {
@@ -60,59 +67,263 @@ describe("write(pi 语义)", () => {
   });
 });
 
-describe("edit(pi 语义)", () => {
-  test("多处编辑 + BOM/CRLF 往返保持", async () => {
+describe("edit(Hashline 强制契约)", () => {
+  test("多处 Hashline 编辑 + BOM/CRLF 往返保持", async () => {
     const file = join(dir, "edit-crlf.txt");
-    writeFileSync(file, "﻿alpha\r\nbeta\r\ngamma\r\n");
+    writeFileSync(file, "\uFEFFalpha\r\nbeta\r\ngamma\r\n");
+    const readTool = createReadTool(dir);
+    const tag = tagOf(textOf(await readTool.execute({ path: "edit-crlf.txt" })));
     const tool = createEditTool(dir);
     const result = await tool.execute({
-      path: "edit-crlf.txt",
-      edits: [
-        { oldText: "alpha", newText: "ALPHA" },
-        { oldText: "gamma", newText: "GAMMA" },
-      ],
+      input: `[edit-crlf.txt#${tag}]\nPUT 1.=1:\n+ALPHA\nPUT 3.=3:\n+GAMMA`,
     });
-    expect(textOf(result)).toBe("Successfully replaced 2 block(s) in edit-crlf.txt.");
+    expect(textOf(result)).toContain("Successfully applied Hashline patch to edit-crlf.txt.");
     expect(result.details?.diff).toContain("+");
     expect(result.details?.patch).toContain("@@");
+    expect(result.details?.changedFiles).toEqual(["edit-crlf.txt"]);
+    expect(textOf(result)).toContain(`#${result.details?.hashlineTag}]`);
     // BOM 与 CRLF 都要原样保留
-    expect(readFileSync(file, "utf-8")).toBe("﻿ALPHA\r\nbeta\r\nGAMMA\r\n");
+    expect(readFileSync(file, "utf-8")).toBe("\uFEFFALPHA\r\nbeta\r\nGAMMA\r\n");
   });
 
-  test("找不到/多处出现/重叠的 pi 原文错误文案", async () => {
-    const file = join(dir, "edit-errors.txt");
-    writeFileSync(file, "dup\ndup\nunique\n");
+  test("stale snapshot 拒绝且不写盘;未显示行与重叠操作拒绝", async () => {
+    const file = join(dir, "edit-stale.txt");
+    writeFileSync(file, "alpha\nbeta\ngamma\n");
+    const readTool = createReadTool(dir);
+    const tag = tagOf(textOf(await readTool.execute({ path: "edit-stale.txt" })));
+    writeFileSync(file, "changed\nbeta\ngamma\n");
     const tool = createEditTool(dir);
-    await expect(tool.execute({ path: "edit-errors.txt", edits: [{ oldText: "missing", newText: "x" }] }))
-      .rejects.toThrow("Could not find the exact text");
-    await expect(tool.execute({ path: "edit-errors.txt", edits: [{ oldText: "dup", newText: "x" }] }))
-      .rejects.toThrow("The text must be unique");
-    await expect(tool.execute({
-      path: "edit-errors.txt",
-      edits: [
-        { oldText: "dup\ndup\nunique", newText: "a" },
-        { oldText: "unique", newText: "b" },
-      ],
-    })).rejects.toThrow(/overlap|unique/);
+    await expect(tool.execute({ input: `[edit-stale.txt#${tag}]\nPUT 1.=1:\n+ALPHA` }))
+      .rejects.toThrow("changed after the latest read");
+    expect(readFileSync(file, "utf-8")).toBe("changed\nbeta\ngamma\n");
+
+    const windowTag = tagOf(textOf(await readTool.execute({ path: "edit-stale.txt", offset: 2, limit: 1 })));
+    await expect(tool.execute({ input: `[edit-stale.txt#${windowTag}]\nPUT 1.=1:\n+X` }))
+      .rejects.toThrow("was not displayed by the latest read");
+    await expect(tool.execute({ input: `[edit-stale.txt#${windowTag}]\nPUT 2.=2:\n+X\nPUT 2.=2:\n+Y` }))
+      .rejects.toThrow("overlap");
   });
 
-  test("fuzzy 匹配:智能引号归一后命中", async () => {
-    const file = join(dir, "edit-fuzzy.txt");
-    writeFileSync(file, "it’s a smart quote\nplain line\n");
+  test("CUT + 命名/匿名 register 跨文件粘贴", async () => {
+    const source = join(dir, "edit-source.txt");
+    const dest = join(dir, "edit-dest.txt");
+    writeFileSync(source, "one\ntwo\n");
+    writeFileSync(dest, "base\n");
+    const readTool = createReadTool(dir);
+    const sourceTag = tagOf(textOf(await readTool.execute({ path: "edit-source.txt" })));
+    const destTag = tagOf(textOf(await readTool.execute({ path: "edit-dest.txt" })));
     const tool = createEditTool(dir);
     const result = await tool.execute({
-      path: "edit-fuzzy.txt",
-      edits: [{ oldText: "it's a smart quote", newText: "fixed" }],
+      input: `[edit-source.txt#${sourceTag}]\nCUT 1.=1 @fn\n[edit-dest.txt#${destTag}]\nPUT <1 @fn`,
     });
-    expect(textOf(result)).toContain("Successfully replaced 1 block(s)");
-    expect(readFileSync(file, "utf-8")).toContain("fixed");
+    expect(textOf(result)).toContain("Successfully applied Hashline patch");
+    expect(readFileSync(source, "utf-8")).toBe("two\n");
+    expect(readFileSync(dest, "utf-8")).toBe("one\nbase\n");
   });
 
-  test("legacy oldText/newText 与 edits 字符串参数修复", () => {
-    const fromLegacy = prepareEditArguments({ path: "a.txt", oldText: "x", newText: "y" });
-    expect(fromLegacy.edits).toEqual([{ oldText: "x", newText: "y" }]);
-    const fromString = prepareEditArguments({ path: "a.txt", edits: '[{"oldText":"x","newText":"y"}]' });
-    expect(fromString.edits).toEqual([{ oldText: "x", newText: "y" }]);
+
+  test("多文件整批校验:后一文件 stale 时前一文件绝不落盘", async () => {
+    const first = join(dir, "atomic-first.txt");
+    const second = join(dir, "atomic-second.txt");
+    writeFileSync(first, "one\n");
+    writeFileSync(second, "two\n");
+    const readTool = createReadTool(dir);
+    const firstTag = tagOf(textOf(await readTool.execute({ path: "atomic-first.txt" })));
+    const secondTag = tagOf(textOf(await readTool.execute({ path: "atomic-second.txt" })));
+    writeFileSync(second, "changed\n");
+    const tool = createEditTool(dir);
+    await expect(tool.execute({
+      input: `[atomic-first.txt#${firstTag}]\nPUT 1.=1:\n+ONE\n[atomic-second.txt#${secondTag}]\nPUT 1.=1:\n+TWO`,
+    })).rejects.toThrow("changed after the latest read");
+    expect(readFileSync(first, "utf-8")).toBe("one\n");
+    expect(readFileSync(second, "utf-8")).toBe("changed\n");
+  });
+
+  test("同一插入缝隙的 replace 与 insert 顺序稳定", async () => {
+    for (const [suffix, ops] of [["a", "PUT 1.=1:\n+X\nPUT <1:\n+Z"], ["b", "PUT <1:\n+Z\nPUT 1.=1:\n+X"]] as const) {
+      const name = `edit-order-${suffix}.txt`;
+      writeFileSync(join(dir, name), "alpha\nbeta");
+      const tag = tagOf(textOf(await createReadTool(dir).execute({ path: name })));
+      await createEditTool(dir).execute({ input: `[${name}#${tag}]\n${ops}` });
+      expect(readFileSync(join(dir, name), "utf-8")).toBe("Z\nX\nbeta");
+    }
+  });
+  test("旧 oldText/newText、edits 字符串与无 input 一律 hashline_required", () => {
+    for (const legacy of [
+      { path: "a.txt", oldText: "x", newText: "y" },
+      { path: "a.txt", edits: [{ oldText: "x", newText: "y" }] },
+      { path: "a.txt", edits: '[{"oldText":"x","newText":"y"}]' },
+    ]) {
+      let caught: unknown;
+      try { prepareEditArguments(legacy); } catch (error) { caught = error; }
+      expect(caught).toBeInstanceOf(HashlineError);
+      expect((caught as HashlineError).code).toBe("hashline_required");
+      expect((caught as HashlineError).effectState).toBe("none");
+    }
+  });
+
+  test("REM 删除文件;仅允许 CUT 伴随且 stale tag 不删除", async () => {
+    const file = join(dir, "edit-remove.txt");
+    writeFileSync(file, "one\ntwo\n");
+    const readTool = createReadTool(dir);
+    const tag = tagOf(textOf(await readTool.execute({ path: "edit-remove.txt" })));
+    const tool = createEditTool(dir);
+    const wrongTag = tag === "0000" ? "ffff" : "0000";
+    await expect(tool.execute({ input: `[edit-remove.txt#${wrongTag}]\nREM` })).rejects.toThrow("stale");
+    expect(existsSync(file)).toBe(true);
+    await expect(tool.execute({ input: `[edit-remove.txt#${tag}]\nPUT 1.=1:\n+X\nREM` })).rejects.toThrow("REM");
+    await expect(tool.execute({ input: `[edit-remove.txt#${tag}]\nREM\nMV other.txt` })).rejects.toThrow("Only one file-level op");
+    const result = await tool.execute({ input: `[edit-remove.txt#${tag}]\nCUT 1.=1 @gone\nREM` });
+    expect(textOf(result)).toContain("Successfully deleted edit-remove.txt.");
+    expect(textOf(result)).not.toContain("[edit-remove.txt#");
+    expect(existsSync(file)).toBe(false);
+    expect(result.details?.hashlineTag).toBeUndefined();
+  });
+
+  test("MV 编辑后移动文件;引号目标与后续 fresh tag 可用", async () => {
+    const source = join(dir, "edit-move.txt");
+    const destination = join(dir, "nested", "moved file.txt");
+    writeFileSync(source, "head\nbody\n");
+    const readTool = createReadTool(dir);
+    const tag = tagOf(textOf(await readTool.execute({ path: "edit-move.txt" })));
+    const tool = createEditTool(dir);
+    const wrongTag = tag === "0000" ? "ffff" : "0000";
+    await expect(tool.execute({ input: `[edit-move.txt#${wrongTag}]\nMV nested/nope.txt` })).rejects.toThrow("stale");
+    expect(existsSync(source)).toBe(true);
+    expect(existsSync(destination)).toBe(false);
+    const result = await tool.execute({
+      input: `[edit-move.txt#${tag}]\nPUT 2.=2:\n+EDITED\nMV "nested/moved file.txt"`,
+    });
+    expect(textOf(result)).toContain("Successfully moved edit-move.txt to nested/moved file.txt.");
+    expect(textOf(result)).toContain("[nested/moved file.txt#");
+    expect(result.details?.changedFiles).toEqual(["nested/moved file.txt"]);
+    expect(existsSync(source)).toBe(false);
+    expect(readFileSync(destination, "utf-8")).toBe("head\nEDITED\n");
+    const freshTag = tagOf(textOf(result));
+    await createEditTool(dir).execute({ input: `[nested/moved file.txt#${freshTag}]\nPUT 1.=1:\n+HEAD` });
+    expect(readFileSync(destination, "utf-8")).toBe("HEAD\nEDITED\n");
+  });
+
+  test("MV 拒绝同路径/批次源冲突,并可覆盖既有目标", async () => {
+    const a = join(dir, "edit-mv-a.txt");
+    const b = join(dir, "edit-mv-b.txt");
+    const existing = join(dir, "edit-mv-existing.txt");
+    writeFileSync(a, "a\n");
+    writeFileSync(b, "b\n");
+    writeFileSync(existing, "old\n");
+    const readTool = createReadTool(dir);
+    const tagA = tagOf(textOf(await readTool.execute({ path: "edit-mv-a.txt" })));
+    const tagB = tagOf(textOf(await readTool.execute({ path: "edit-mv-b.txt" })));
+    const tool = createEditTool(dir);
+    await expect(tool.execute({ input: `[edit-mv-a.txt#${tagA}]\nMV edit-mv-a.txt` })).rejects.toThrow("must differ");
+    await expect(tool.execute({
+      input: `[edit-mv-a.txt#${tagA}]\nMV edit-mv-b.txt\n[edit-mv-b.txt#${tagB}]\nPUT 1.=1:\n+B`,
+    })).rejects.toThrow("conflicts");
+    const result = await tool.execute({ input: `[edit-mv-a.txt#${tagA}]\nMV edit-mv-existing.txt` });
+    expect(textOf(result)).toContain("Successfully moved edit-mv-a.txt to edit-mv-existing.txt.");
+    expect(existsSync(a)).toBe(false);
+    expect(readFileSync(existing, "utf-8")).toBe("a\n");
+    expect(readFileSync(b, "utf-8")).toBe("b\n");
+  });
+
+  test("Phase2 失败时回滚已写入/删除/移动的文件", async () => {
+    const a = join(dir, "edit-rollback-a.txt");
+    const b = join(dir, "edit-rollback-b.txt");
+    const moved = join(dir, "edit-rollback-moved.txt");
+    writeFileSync(a, "alpha\n");
+    writeFileSync(b, "beta\n");
+    const readTool = createReadTool(dir);
+    const tagA = tagOf(textOf(await readTool.execute({ path: "edit-rollback-a.txt" })));
+    const tagB = tagOf(textOf(await readTool.execute({ path: "edit-rollback-b.txt" })));
+    const files = new Map<string, string>([[a, "alpha\n"], [b, "beta\n"]]);
+    const failPath = b;
+    const ops: EditOperations = {
+      access: async (p) => {
+        if (files.has(p)) return;
+        const error = new Error(`ENOENT: no such file '${p}'`) as Error & { code?: string };
+        error.code = "ENOENT";
+        throw error;
+      },
+      readFile: async (p) => Buffer.from(files.get(p) ?? "", "utf-8"),
+      writeFile: async (p, content) => {
+        if (p === failPath) throw new Error("sandbox write failed");
+        files.set(p, content);
+      },
+      removeFile: async (p) => { files.delete(p); },
+      moveFile: async (from, to) => {
+        const content = files.get(from);
+        if (content === undefined) throw new Error("ENOENT");
+        files.delete(from);
+        files.set(to, content);
+      },
+    };
+    const tool = createEditTool(dir, { operations: ops });
+    await expect(tool.execute({
+      input: `[edit-rollback-a.txt#${tagA}]\nPUT 1.=1:\n+ALPHA\nMV edit-rollback-moved.txt\n[edit-rollback-b.txt#${tagB}]\nPUT 1.=1:\n+BETA`,
+    })).rejects.toThrow("sandbox write failed");
+    expect(files.get(a)).toBe("alpha\n");
+    expect(files.get(b)).toBe("beta\n");
+    expect(files.has(moved)).toBe(false);
+    await expect(tool.execute({
+      input: `[edit-rollback-a.txt#${tagA}]\nREM\n[edit-rollback-b.txt#${tagB}]\nPUT 1.=1:\n+BETA`,
+    })).rejects.toThrow("sandbox write failed");
+    expect(files.get(a)).toBe("alpha\n");
+    expect(files.get(b)).toBe("beta\n");
+  });
+
+  test("语法块:PUT N*/PUT >N*/CUT N*/寄存器跨文件/未解析降级与单行错误", async () => {
+    const readTool = createReadTool(dir);
+    const tool = createEditTool(dir);
+    const blockText = "function outer() {\n  if true {\n    work();\n  }\n}\nconst tail = 1;\n";
+    const replaceFile = join(dir, "edit-block-replace.ts");
+    writeFileSync(replaceFile, blockText);
+    const replaceTag = tagOf(textOf(await readTool.execute({ path: "edit-block-replace.ts" })));
+    await tool.execute({ input: `[edit-block-replace.ts#${replaceTag}]\nPUT 2*:\n+  if false {}` });
+    expect(readFileSync(replaceFile, "utf-8")).toBe("function outer() {\n  if false {}\n}\nconst tail = 1;\n");
+
+    const insertFile = join(dir, "edit-block-insert.ts");
+    writeFileSync(insertFile, blockText);
+    const insertTag = tagOf(textOf(await readTool.execute({ path: "edit-block-insert.ts" })));
+    await tool.execute({ input: `[edit-block-insert.ts#${insertTag}]\nPUT >2*:\n+  // after if` });
+    expect(readFileSync(insertFile, "utf-8")).toBe("function outer() {\n  if true {\n    work();\n  }\n  // after if\n}\nconst tail = 1;\n");
+
+    const source = join(dir, "edit-block-source.ts");
+    const dest = join(dir, "edit-block-dest.ts");
+    writeFileSync(source, "function source() {\n  if true {\n    work();\n  }\n}\n");
+    writeFileSync(dest, "function target() {\n  if false {\n    idle();\n  }\n}\n");
+    const sourceTag = tagOf(textOf(await readTool.execute({ path: "edit-block-source.ts" })));
+    const destTag = tagOf(textOf(await readTool.execute({ path: "edit-block-dest.ts" })));
+    await tool.execute({
+      input: `[edit-block-source.ts#${sourceTag}]\nCUT 2* @block\n[edit-block-dest.ts#${destTag}]\nPUT 2* @block`,
+    });
+    expect(readFileSync(source, "utf-8")).toBe("function source() {\n}\n");
+    expect(readFileSync(dest, "utf-8")).toBe("function target() {\n  if true {\n    work();\n  }\n}\n");
+
+    const plain = join(dir, "edit-block-plain.txt");
+    writeFileSync(plain, "alpha\nbeta\n");
+    const plainTag = tagOf(textOf(await readTool.execute({ path: "edit-block-plain.txt" })));
+    await expect(tool.execute({ input: `[edit-block-plain.txt#${plainTag}]\nPUT 1*:\n+X` }))
+      .rejects.toThrow("resolvable multi-line syntax block");
+    await tool.execute({ input: `[edit-block-plain.txt#${plainTag}]\nPUT >1*:\n+AFTER` });
+    expect(readFileSync(plain, "utf-8")).toBe("alpha\nAFTER\nbeta\n");
+
+    const single = join(dir, "edit-block-single.ts");
+    writeFileSync(single, "if (x) { work(); }\nconst tail = 1;\n");
+    const singleTag = tagOf(textOf(await readTool.execute({ path: "edit-block-single.ts" })));
+    await expect(tool.execute({ input: `[edit-block-single.ts#${singleTag}]\nPUT 1*:\n+Y` }))
+      .rejects.toThrow("single-line block");
+
+    const md = join(dir, "edit-block.md");
+    writeFileSync(md, "# Title\nintro\n## A\na1\n## B\nb1\n");
+    const mdTag = tagOf(textOf(await readTool.execute({ path: "edit-block.md" })));
+    await tool.execute({ input: `[edit-block.md#${mdTag}]\nPUT 3*:\n+## A\n+a1 updated\n+a2` });
+    expect(readFileSync(md, "utf-8")).toBe("# Title\nintro\n## A\na1 updated\na2\n## B\nb1\n");
+
+    const py = join(dir, "edit-block.py");
+    writeFileSync(py, "def f():\n    if x:\n        a()\n    b()\nc()\n");
+    const pyTag = tagOf(textOf(await readTool.execute({ path: "edit-block.py" })));
+    await tool.execute({ input: `[edit-block.py#${pyTag}]\nPUT 2*:\n+    if y:\n+        b()` });
+    expect(readFileSync(py, "utf-8")).toBe("def f():\n    if y:\n        b()\n    b()\nc()\n");
   });
 });
 
@@ -137,6 +348,17 @@ describe("file-mutation-queue", () => {
     gate.resolve();
     await Promise.all([first, second]);
     expect(order.indexOf("a1-end")).toBeLessThan(order.indexOf("a2"));
+  });
+
+  test("多文件批次按稳定顺序加锁,参数顺序不同也不死锁", async () => {
+    const a = join(dir, "queue-multi-a.txt");
+    const b = join(dir, "queue-multi-b.txt");
+    const first = withFileMutationQueues([b, a], async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return "first";
+    });
+    const second = withFileMutationQueues([a, b], async () => "second");
+    expect(await Promise.all([first, second])).toEqual(["first", "second"]);
   });
 });
 

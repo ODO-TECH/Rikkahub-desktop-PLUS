@@ -12,6 +12,7 @@
 // 通用 text part——安卓 fallback 渲染器可看，绝不炸解码。
 
 import { isRecord } from "../foundation/utils";
+import { parseHashlinePatch } from "../workspace/ops/hashline";
 
 const PI_TO_ANDROID_TOOL_NAME: Record<string, string> = {
   read: "workspace_read_file",
@@ -69,6 +70,19 @@ function parseBashFailure(message: string): { exitCode?: number; timedOut: boole
   };
 }
 
+/** Hashline patch 的路径与操作数汇总；导出适配只做渲染映射，不校验补丁，解析失败时降级为保留原文。 */
+function parseHashlineSummary(input: string): { paths: string[]; operations: number } {
+  try {
+    const sections = parseHashlinePatch(input);
+    return {
+      paths: sections.map((section) => section.path),
+      operations: sections.reduce((total, section) => total + section.operations.length, 0),
+    };
+  } catch {
+    return { paths: [], operations: 0 };
+  }
+}
+
 /** 工作区工具 part → 安卓 workspace_* 形状。非工作区工具/已是安卓形状的 part 原样返回。
  *  纯函数,只作用于导出产物。output 为空(未执行/待审批)时仅改名——安卓按 arguments 预览。 */
 export function adaptWorkspaceToolPartForAndroid(part: Record<string, unknown>): Record<string, unknown> {
@@ -101,7 +115,21 @@ export function adaptWorkspaceToolPartForAndroid(part: Record<string, unknown>):
   }
 
   if (piName === "edit") {
-    // 未执行的预览 fallback 只认单组 old_text/new_text;多组 edits 不硬凑(留 DefaultToolPreview)。
+    const diff = workspaceDetails(output)?.diff;
+    // 新协议：Hashline patch 保留原文，不转换成 old_text/new_text（历史 adapter 不能暗示服务器仍接受旧编辑协议）。
+    if (typeof args.input === "string") {
+      const summary = parseHashlineSummary(args.input);
+      const path = summary.paths.join(", ");
+      adapted.input = JSON.stringify({ ...(path ? { path } : {}), input: args.input });
+      if (executed && error === null) {
+        adapted.output = [textEntry(
+          { ...(path ? { path } : {}), replacements: summary.operations },
+          typeof diff === "string" && diff ? { diff } : undefined,
+        )];
+      }
+      return adapted;
+    }
+    // 历史消息：旧 oldText/newText 输入继续按安卓既有预览形状导出，仅用于渲染。
     const edits = Array.isArray(args.edits) ? args.edits.filter(isRecord) : [];
     const single = edits.length === 1 ? edits[0] : null;
     adapted.input = JSON.stringify({
@@ -110,7 +138,6 @@ export function adaptWorkspaceToolPartForAndroid(part: Record<string, unknown>):
         ? { old_text: single.oldText, new_text: single.newText }
         : {}),
     });
-    const diff = workspaceDetails(output)?.diff;
     if (executed && error === null) {
       adapted.output = [textEntry(
         { path: String(args.path ?? ""), replacements: edits.length },

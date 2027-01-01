@@ -34,7 +34,7 @@ describe("S7 read_files:批量读取", () => {
     });
     const text = textOf(result.content);
     expect(text).toContain("### a.txt");
-    expect(text).toContain("1|content of a.txt");
+    expect(text).toContain("1:content of a.txt");
     expect(text).toContain("### missing.txt\nError: ");
     expect(text).toContain("### d.txt");
     expect(text.match(/\[revision=[0-9a-f]+; 2 lines; end of file\]/g)).toHaveLength(4);
@@ -61,8 +61,8 @@ describe("S7 read_files:批量读取", () => {
     });
     const text = textOf(result.content);
     expect(text).toContain("### big.txt (offset=11, limit=5)");
-    expect(text).toContain("11|line-11");
-    expect(text).toContain("15|line-15");
+    expect(text).toContain("11:line-11");
+    expect(text).toContain("15:line-15");
     expect(text).toContain("[revision=");
     expect(text).toContain("more lines; nextOffset=16]");
     expect(text).toContain("### small.txt");
@@ -115,11 +115,11 @@ describe("S7 read_files:批量读取", () => {
 
 describe("S7 完成状态解析", () => {
   test("契约尾行:end of file / nextOffset", () => {
-    expect(parseReadCompletion("1|a\n[revision=abc123; 1 line; end of file]")).toEqual({
+    expect(parseReadCompletion("1:a\n[revision=abc123; 1 line; end of file]")).toEqual({
       status: "complete",
       revision: "abc123",
     });
-    expect(parseReadCompletion("1|a\n[revision=def456; 9 lines; more lines; nextOffset=2]")).toEqual({
+    expect(parseReadCompletion("1:a\n[revision=def456; 9 lines; more lines; nextOffset=2]")).toEqual({
       status: "more",
       revision: "def456",
       nextOffset: 2,

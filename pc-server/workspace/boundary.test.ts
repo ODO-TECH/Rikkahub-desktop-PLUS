@@ -153,9 +153,9 @@ describe("工具全链路(内核 pi 原样 + 有界 Operations)", () => {
   test("read:区内与区外均可读(三档全宽,2026-08-01 拍板);缺失文件报常规错误", async () => {
     const tool = createReadTool(root, { operations: createWideReadOperations() });
     const ok = await tool.execute({ path: "inside.txt" });
-    expect(ok.content[0]).toEqual({ type: "text", text: "inside content" });
+    expect((ok.content[0] as { text: string }).text).toContain("1:inside content");
     const out = await tool.execute({ path: "../outside/secret.txt" });
-    expect(out.content[0]).toEqual({ type: "text", text: "secret" });
+    expect((out.content[0] as { text: string }).text).toContain("1:secret");
     // 不存在的文件报常规 not-found,而非边界拒绝
     await expect(tool.execute({ path: "../outside/missing.txt" })).rejects.toThrow(/no such file|not found|ENOENT/i);
   });
@@ -169,7 +169,7 @@ describe("工具全链路(内核 pi 原样 + 有界 Operations)", () => {
 
   test("edit:区外文件被拒", async () => {
     const tool = createEditTool(root, { operations: createBoundedEditOperations(root) });
-    await expect(tool.execute({ path: join(outside, "secret.txt"), edits: [{ oldText: "secret", newText: "x" }] }))
+    await expect(tool.execute({ input: `[${join(outside, "secret.txt")}#ABCD]\nPUT 1.=1:\n+x` }))
       .rejects.toThrow(/Access denied|Could not edit/);
   });
 });

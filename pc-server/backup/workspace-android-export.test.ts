@@ -37,7 +37,7 @@ describe("adaptWorkspaceToolPartForAndroid", () => {
     expect(contentOf(adapted)).toEqual({ path: "b.md" });
   });
 
-  test("edit → workspace_edit_file,diff 平铺进 output[0].metadata(安卓 DiffMetadata)", () => {
+  test("历史 oldText/newText edit → workspace_edit_file,diff 平铺进 output[0].metadata(安卓 DiffMetadata)", () => {
     const adapted = adaptWorkspaceToolPartForAndroid(
       part("edit", { path: "c.py", edits: [{ oldText: "a", newText: "b" }] }, [{
         type: "text",
@@ -52,7 +52,7 @@ describe("adaptWorkspaceToolPartForAndroid", () => {
     expect(JSON.parse(output[0].text)).toEqual({ path: "c.py", replacements: 1 });
   });
 
-  test("edit 多组 edits 不硬凑 old_text/new_text", () => {
+  test("历史 edit 多组 edits 不硬凑 old_text/new_text", () => {
     const adapted = adaptWorkspaceToolPartForAndroid(
       part("edit", { path: "d.ts", edits: [{ oldText: "a", newText: "b" }, { oldText: "c", newText: "d" }] }, [
         { type: "text", text: "edited" },
@@ -60,6 +60,31 @@ describe("adaptWorkspaceToolPartForAndroid", () => {
     );
     expect(JSON.parse(adapted.input as string)).toEqual({ path: "d.ts" });
     expect(contentOf(adapted).replacements).toBe(2);
+  });
+
+  test("Hashline edit → workspace_edit_file,保留 input 与解析 path,diff 透传", () => {
+    const patch = "[c.py#A1B2]\nPUT 1.=1:\n+b\n[notes.md#C3D4]\nPUT >$:\n+tail";
+    const adapted = adaptWorkspaceToolPartForAndroid(
+      part("edit", { input: patch }, [{
+        type: "text",
+        text: "Successfully applied Hashline patch",
+        metadata: { workspace: { tool: "edit", details: { diff: "--- c.py\n-a\n+b" } } },
+      }]),
+    );
+    expect(adapted.toolName).toBe("workspace_edit_file");
+    expect(JSON.parse(adapted.input as string)).toEqual({ path: "c.py, notes.md", input: patch });
+    const output = adapted.output as Array<{ text: string; metadata?: { diff?: string } }>;
+    expect(output[0].metadata?.diff).toBe("--- c.py\n-a\n+b");
+    expect(JSON.parse(output[0].text)).toEqual({ path: "c.py, notes.md", replacements: 2 });
+  });
+
+  test("未执行的 Hashline edit 只保留 patch 预览,不生成 old_text/new_text", () => {
+    const patch = "[e.ts#ABCD]\nPUT <1:\n+// head";
+    const adapted = adaptWorkspaceToolPartForAndroid(part("edit", { input: patch }));
+    expect(adapted.toolName).toBe("workspace_edit_file");
+    expect(JSON.parse(adapted.input as string)).toEqual({ path: "e.ts", input: patch });
+    expect(Object.keys(JSON.parse(adapted.input as string))).not.toContain("old_text");
+    expect(adapted.output).toEqual([]);
   });
 
   test("bash 成功 → workspace_shell,content 含 exitCode/stdout", () => {

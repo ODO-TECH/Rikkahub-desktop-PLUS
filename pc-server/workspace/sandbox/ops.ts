@@ -126,6 +126,22 @@ function createEditOps(context: SandboxOpsContext): EditOperations {
     readFile: (hostPath: string) => readOps.readFile(hostPath),
     access: (hostPath: string) => readOps.access(hostPath),
     writeFile: (hostPath: string, content: string) => writeOps.writeFile(hostPath, content),
+    async removeFile(hostPath: string): Promise<void> {
+      const path = mapPath(context, hostPath);
+      await useSandbox(context.workspaceId, context.config, DEFAULT_OP_TIMEOUT_MILLIS, async ({ envd }) => {
+        const result = await envd.exec(["/bin/sh", "-c", "rm -f -- \"$1\"", "sh", path], DEFAULT_OP_TIMEOUT_MILLIS);
+        if (result.exitCode !== 0) throw new Error(`Failed to remove ${path}: ${result.output.trim() || `exit code ${result.exitCode}`}`);
+      });
+    },
+    async moveFile(hostPath: string, destinationHostPath: string): Promise<void> {
+      const source = mapPath(context, hostPath);
+      const destination = mapPath(context, destinationHostPath);
+      const parent = posix.dirname(destination);
+      await useSandbox(context.workspaceId, context.config, DEFAULT_OP_TIMEOUT_MILLIS, async ({ envd }) => {
+        const result = await envd.exec(["/bin/sh", "-c", "mkdir -p -- \"$2\" && mv -- \"$1\" \"$3\"", "sh", source, parent, destination], DEFAULT_OP_TIMEOUT_MILLIS);
+        if (result.exitCode !== 0) throw new Error(`Failed to move ${source} to ${destination}: ${result.output.trim() || `exit code ${result.exitCode}`}`);
+      });
+    },
   };
 }
 

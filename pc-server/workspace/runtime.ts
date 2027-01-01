@@ -698,7 +698,7 @@ export async function executeWorkspaceToolCore(
         input = { path: requireStringArg(args, "path", name), content: String(args.content ?? "") };
         break;
       case "edit":
-        // prepareEditArguments 在工具内核里做形状修复(legacy 顶层 oldText/JSON 字符串 edits)
+        // edit 只接受 OMP Hashline input；旧 oldText/newText 形状由内核拒绝且不写盘。
         input = args;
         break;
       case "bash":
@@ -709,7 +709,7 @@ export async function executeWorkspaceToolCore(
     // S2:read 输出契约(行号 + revision + 续读位)。装饰层只在开关开启、本地文本读取、
     // 内核成功返回单文本块时改写;details.truncation 原值保留(前端渲染契约不变)。
     // S4:同一会话内重复读取走指纹短路(证据缺省/压缩后/文件变化一律回全文)。
-    // S3:edit 回执追加新 revision(dryRun 明确标注未写盘)。三者互斥,统一在这里收口。
+    // S3:edit 回执追加新 revision(dryRun 明确标注未写盘);Hashline tag 已由 edit 内核生成。
     let result = executed;
     if (name === "read" && readContractEnabled()) {
       result = await decorateReadOutput(

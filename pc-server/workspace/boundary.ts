@@ -19,7 +19,7 @@
 
 import { realpathSync } from "node:fs";
 import { constants } from "node:fs";
-import { access as fsAccess, mkdir as fsMkdir, readdir as fsReaddir, readFile as fsReadFile, stat as fsStat, writeFile as fsWriteFile } from "node:fs/promises";
+import { access as fsAccess, mkdir as fsMkdir, readdir as fsReaddir, readFile as fsReadFile, rename as fsRename, stat as fsStat, unlink as fsUnlink, writeFile as fsWriteFile } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { isWindowsReservedName } from "../foundation/windows-names";
 import type { ReadOperations } from "./tools/read";
@@ -115,6 +115,16 @@ export function createBoundedEditOperations(root: string): EditOperations {
       await writeWithHardLimit(safePath, content, "Edited content");
     },
     access: (absolutePath) => fsAccess(assertInsideWorkspace(absolutePath, root), constants.R_OK | constants.W_OK),
+    removeFile: async (absolutePath) => {
+      const safePath = assertNotWindowsReservedName(assertInsideWorkspace(absolutePath, root));
+      await fsUnlink(safePath);
+    },
+    moveFile: async (sourcePath, destinationPath) => {
+      const safeSource = assertInsideWorkspace(sourcePath, root);
+      const safeDestination = assertNotWindowsReservedName(assertInsideWorkspace(destinationPath, root));
+      await fsMkdir(dirname(safeDestination), { recursive: true });
+      await fsRename(safeSource, safeDestination);
+    },
   };
 }
 
@@ -204,6 +214,16 @@ export function createWideEditOperations(root: string): EditOperations {
     readFile: (absolutePath) => readWithHardLimit(canonicalizeWithNonexistentTail(absolutePath), absolutePath),
     writeFile: async (absolutePath, content) => writeWithHardLimit(assertWideWritablePath(absolutePath, root), content, "Edited content"),
     access: (absolutePath) => fsAccess(absolutePath, constants.R_OK | constants.W_OK),
+    removeFile: async (absolutePath) => {
+      const safePath = assertNotWindowsReservedName(assertWideWritablePath(absolutePath, root));
+      await fsUnlink(safePath);
+    },
+    moveFile: async (sourcePath, destinationPath) => {
+      const safeSource = assertWideWritablePath(sourcePath, root);
+      const safeDestination = assertNotWindowsReservedName(assertWideWritablePath(destinationPath, root));
+      await fsMkdir(dirname(safeDestination), { recursive: true });
+      await fsRename(safeSource, safeDestination);
+    },
   };
 }
 

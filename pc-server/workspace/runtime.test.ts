@@ -152,6 +152,12 @@ describe("执行守卫链(runWorkspaceTool)", () => {
   });
 });
 
+function hashlineTag(text: string): string {
+  const match = /^\[.*#([0-9a-f]{4})\]$/im.exec(text);
+  if (!match) throw new Error(`missing Hashline tag in: ${text}`);
+  return match[1]!;
+}
+
 describe("宽/严边界选择(权限档位改版:区外写入经批准放行)", () => {
   const joined = (result: { output: Array<Record<string, unknown>> }) =>
     result.output.map((o) => (typeof o.text === "string" ? o.text : "")).join("");
@@ -167,9 +173,11 @@ describe("宽/严边界选择(权限档位改版:区外写入经批准放行)", 
     await runtime.runWorkspaceTool("write", { path: target, content: "hi" }, { conversationId: conversation.id, userApproved: true });
     expect(readFileSync(target, "utf8")).toBe("hi");
     // edit 同享宽界:经批准可改区外文件(先读后写都放行)
+    const read = await runtime.runWorkspaceTool("read", { path: target }, { conversationId: conversation.id });
+    const tag = hashlineTag(read.output.map((o) => ("text" in o ? o.text : "")).join(""));
     await runtime.runWorkspaceTool(
       "edit",
-      { path: target, edits: [{ oldText: "hi", newText: "hello" }] },
+      { input: `[${target}#${tag}]\nPUT 1.=1:\n+hello` },
       { conversationId: conversation.id, userApproved: true },
     );
     expect(readFileSync(target, "utf8")).toBe("hello");
@@ -217,11 +225,13 @@ describe("pi 内核全链路(有界 Operations)", () => {
     expect(written.output.map((o) => ("text" in o ? o.text : "")).join("")).toContain("Successfully wrote");
 
     const read = await runtime.runWorkspaceTool("read", { path: "src/app.ts" }, ctx);
-    expect(read.output.map((o) => ("text" in o ? o.text : "")).join("")).toContain("const a = 1;");
+    const readText = read.output.map((o) => ("text" in o ? o.text : "")).join("");
+    expect(readText).toContain("const a = 1;");
+    const tag = hashlineTag(readText);
 
     const edited = await runtime.runWorkspaceTool(
       "edit",
-      { path: "src/app.ts", edits: [{ oldText: "const a = 1;", newText: "const a = 2;" }] },
+      { input: `[src/app.ts#${tag}]\nPUT 1.=1:\n+const a = 2;` },
       ctx,
     );
     const first = edited.output[0] as { metadata?: { workspace?: { tool: string; details: { diff?: string } } } };

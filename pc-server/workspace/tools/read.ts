@@ -13,6 +13,7 @@ import { access as fsAccess, readFile as fsReadFile } from "node:fs/promises";
 import { detectSupportedImageMimeTypeFromFile } from "./mime";
 import { resolveReadPathAsync } from "./path-utils";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, type TruncationResult, truncateHead } from "./truncate";
+import { formatHashlineRead } from "../ops/hashline";
 import type { ToolImageContent, ToolTextContent, WorkspaceToolDefinition } from "./types";
 
 export interface ReadToolInput {
@@ -78,7 +79,7 @@ export function createReadTool(
   const maxImageBytes = options?.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
   return {
     name: "read",
-    description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.`,
+    description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Text reads always start with [PATH#TAG] (TAG is the four-hex snapshot of the current file) and each displayed line is N:TEXT using the file's original line numbers; pass these lines and TAG to edit. For text files, output is truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.`,
     parameters: READ_SCHEMA as unknown as Record<string, unknown>,
     async execute({ path, offset, limit }, signal?) {
       if (signal?.aborted) throw new Error("Operation aborted");
@@ -118,6 +119,7 @@ export function createReadTool(
         const buffer = await ops.readFile(absolutePath);
         throwIfAborted();
         const textContent = buffer.toString("utf-8");
+        const canHashline = !buffer.includes(0);
         const allLines = textContent.split("\n");
         const totalFileLines = allLines.length;
         // Apply offset if specified. Convert from 1-indexed input to 0-indexed array access.
@@ -164,6 +166,12 @@ export function createReadTool(
         } else {
           // No truncation and no remaining user-limited content.
           outputText = truncation.content;
+        }
+        if (canHashline && !truncation.firstLineExceedsLimit) {
+          const formatted = formatHashlineRead(absolutePath, textContent, startLineDisplay, truncation.content);
+          const continuationIndex = outputText.indexOf('\n\n[');
+          const continuation = continuationIndex >= 0 ? outputText.slice(continuationIndex) : '';
+          outputText = formatted.text + continuation;
         }
         content = [{ type: "text", text: outputText }];
       }

@@ -38,8 +38,8 @@ function content(part: Record<string, unknown>): Record<string, unknown> {
 // 一整轮 agent:读文件→改文件→写新文件→跑构建(失败)→再跑成功命令→一个待审批 bash→一个 MCP 工具。
 const conversationToolParts: Record<string, unknown>[] = [
   toolPart("read", { path: "src/app.ts", offset: 1, limit: 200 }, [{ type: "text", text: "export const x = 1\n" }]),
-  toolPart("edit", { path: "src/app.ts", edits: [{ oldText: "x = 1", newText: "x = 2" }] }, [
-    { type: "text", text: "Applied 1 edit", metadata: { workspace: { tool: "edit", details: { diff: "@@\n-x = 1\n+x = 2" } } } },
+  toolPart("edit", { input: "[src/app.ts#A1B2]\nPUT 1.=1:\n+export const x = 2" }, [
+    { type: "text", text: "Successfully applied Hashline patch to src/app.ts", metadata: { workspace: { tool: "edit", details: { diff: "@@\n-x = 1\n+x = 2" } } } },
   ]),
   toolPart("write", { path: "docs/notes.md", content: "# Notes\n" }, [{ type: "text", text: "File written (8 bytes)" }]),
   toolPart("bash", { command: "npm run build" }, [{ error: "tsc failed\n\nCommand exited with code 2" }]),
@@ -61,13 +61,22 @@ describe("跨端契约:有适配层=原生渲染", () => {
     expect(content(p)).toEqual({ path: "src/app.ts", text: "export const x = 1\n" });
   });
 
-  test("edit → workspace_edit_file,input 单组 old/new_text,diff 透传进 metadata", () => {
+  test("edit → workspace_edit_file,保留 Hashline input 与 path,diff 透传进 metadata", () => {
     const p = exported[1]!;
     expect(p.toolName).toBe("workspace_edit_file");
-    expect(JSON.parse(p.input as string)).toEqual({ path: "src/app.ts", old_text: "x = 1", new_text: "x = 2" });
+    expect(JSON.parse(p.input as string)).toEqual({
+      path: "src/app.ts",
+      input: "[src/app.ts#A1B2]\nPUT 1.=1:\n+export const x = 2",
+    });
     const out = p.output as Array<{ type: string; text: string; metadata?: { diff?: string } }>;
     expect(out[0].metadata?.diff).toBe("@@\n-x = 1\n+x = 2"); // 安卓 DiffMetadata,wrap 未清洗(已带 type)
     expect(content(p)).toEqual({ path: "src/app.ts", replacements: 1 });
+  });
+
+  test("历史 oldText/newText edit 消息仍可渲染为旧预览形状", () => {
+    const p = exportToolPart(toolPart("edit", { path: "src/legacy.ts", edits: [{ oldText: "a", newText: "b" }] }));
+    expect(p.toolName).toBe("workspace_edit_file");
+    expect(JSON.parse(p.input as string)).toEqual({ path: "src/legacy.ts", old_text: "a", new_text: "b" });
   });
 
   test("write → workspace_write_file,input.content 改名 text", () => {

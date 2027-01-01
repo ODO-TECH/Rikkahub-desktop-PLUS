@@ -135,7 +135,7 @@ export async function runKernelGeneration(ctx: EngineRunContext, sink: Generatio
     },
   });
   const inlineTools=new Map((group?.tools ?? []).map(t=>[t.name,t]));
-  const tools:Tool[]=[...unique.values()].filter(d=>!inlineTools.has(d.function.name)).map(hostTool);
+  const tools:Tool[]=[...unique.values()].filter(d=>!inlineTools.has(d.name)).map(hostTool);
   for(const inline of inlineTools.values()) tools.push(inline);
   let capabilitySignature=JSON.stringify(declarations);
   const supervised = new Map<string, Superagent>();

@@ -36,14 +36,14 @@ import { sha256Short } from "./revision";
 
 /** pi 系统提示词 Available tools 里 read 的一行摘要(开关开启时替换旧摘要)。 */
 export const READ_CONTRACT_PROMPT_SNIPPET =
-  "Read file contents (each line is prefixed `N|text`; results end with [revision=...] and a nextOffset while more lines remain)";
+  "Read file contents (each line is prefixed `N:TEXT` under [PATH#TAG]; results end with [revision=...] and a nextOffset while more lines remain)";
 
 /** 追加到 read 工具 description 的契约说明(开关开启时,聊天与 pi 两条通路同源)。 */
 export const READ_CONTRACT_DESCRIPTION_APPEND =
-  "\nOutput format: every line is prefixed with its 1-indexed line number as `N|text`. "
+  "\nOutput format: every text read starts with `[PATH#TAG]` and each displayed line is `N:TEXT`. "
   + "The final line is `[revision=<id>; <N> lines; end of file]` or "
   + "`[revision=<id>; <N> lines; more lines; nextOffset=<n>]`; pass offset=<n> to read on. "
-  + "A content line that itself begins with a digit followed by `|`, with `[revision=`, or with a backslash is escaped with one leading backslash — strip that one backslash to recover the original text.";
+  + "The four-hex tag must come from the latest read; re-read after a stale tag or unexpected file change.";
 
 /** S4:去重开启时追加的说明(与契约追加同源拼接;关闭时逐字不出现)。 */
 export const READ_DEDUP_DESCRIPTION_APPEND =
@@ -126,6 +126,56 @@ export async function decorateReadOutput(
   const startLine = input.offset ? Math.max(0, input.offset - 1) : 0;
   if (startLine >= allLines.length) return output;
   const startDisplay = startLine + 1;
+  const firstLine = first.text.split("\n", 1)[0] ?? "";
+  const hashlineHeader = /^\[.*#([0-9a-f]{4})\]$/i.exec(firstLine);
+  if (hashlineHeader) {
+    const displayedLines = [...first.text.matchAll(/^(\d+):/gm)].length;
+    if (displayedLines === 0) return output;
+    const base = first.text.replace(USER_LIMIT_NOTICE_RE, "");
+    const nextOffset = startDisplay + displayedLines;
+    const more = nextOffset <= totalFileLines;
+    const revision = sha256Short(buffer);
+    const dedupEnabled = (opts.dedupEnabled ?? readDedupEnabled()) && !!input.dedup;
+    const query: ReadDedupQuery | undefined = dedupEnabled
+      ? {
+          conversationId: input.dedup!.conversationId,
+          workspaceSignature: input.dedup!.workspaceSignature,
+          absolutePath,
+          offset: input.offset,
+          limit: input.limit,
+        }
+      : undefined;
+    const ref = query ? readDedupRef(readDedupKey(query), revision) : undefined;
+    let shortText: string | undefined;
+    if (query && ref && input.dedup!.probe) {
+      const entry = lookupReadDedup(query, revision);
+      if (entry && input.dedup!.probe(`[ref=${ref}]`)) {
+        const linesText = entry.startLine === entry.endLine ? `line ${entry.startLine}` : `lines ${entry.startLine}-${entry.endLine}`;
+        shortText =
+          `[unchanged: ${entry.displayPath} ${linesText}; tag=${hashlineHeader[1]!.toUpperCase()}; revision=${revision}; ${totalFileLines} line${totalFileLines === 1 ? "" : "s"}; `
+          + `${more ? `more lines; nextOffset=${nextOffset}` : "end of file"}; ref #${ref} — identical re-read, `
+          + "the full content is already in the conversation; reuse it.]";
+      }
+    }
+    const status = more ? `more lines; nextOffset=${nextOffset}` : "end of file";
+    const footer = `[revision=${revision}; ${totalFileLines} line${totalFileLines === 1 ? "" : "s"}; ${status}]`;
+    const fullText = query && ref ? `${base}\n${footer}\n[ref=${ref}]` : `${base}\n${footer}`;
+    if (query && ref) {
+      registerReadDedup(query, {
+        ref,
+        revision,
+        displayPath: pathArg,
+        startLine: startDisplay,
+        endLine: startDisplay + displayedLines - 1,
+        totalFileLines,
+        more,
+        nextOffset,
+        storedAt: Date.now(),
+      });
+    }
+    const outputText = shortText && shortText.length < fullText.length ? shortText : fullText;
+    return { ...output, content: [{ type: "text" as const, text: outputText }] };
+  }
 
   // 内核截断时 truncation.content 是不含提示语的正文本体;仅有"用户 limit 提前结束"
   // 提示时(未触发截断)从输出尾部剥掉该提示,换成本契约的 nextOffset 行。

@@ -64,3 +64,17 @@ export async function withFileMutationQueue<T>(filePath: string, fn: () => Promi
     }
   }
 }
+
+/**
+ * Serialize file mutation operations targeting several files as one batch.
+ * Keys are resolved and acquired in a stable order so concurrent multi-file
+ * edits cannot deadlock or observe a partially validated batch.
+ */
+export async function withFileMutationQueues<T>(filePaths: string[], fn: () => Promise<T>): Promise<T> {
+  const keys = new Set<string>();
+  for (const filePath of filePaths) keys.add(await getMutationQueueKey(filePath));
+  const sortedKeys = [...keys].sort();
+  const acquire = (index: number): Promise<T> =>
+    index >= sortedKeys.length ? fn() : withFileMutationQueue(sortedKeys[index]!, () => acquire(index + 1));
+  return acquire(0);
+}

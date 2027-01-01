@@ -64,7 +64,7 @@ describe("S4 重复读取去重", () => {
     const ctx = (): ReadDedupContext => ({ conversationId: "c-basic", workspaceSignature: "ws", probe: evidence.probe });
 
     const first = await readWithDedup(name, ctx());
-    expect(first.text).toContain("1|row-1");
+    expect(first.text).toContain("1:row-1");
     expect(first.text).toContain(`[revision=${sha256Short(Buffer.from(content))}; 24 lines; end of file]`);
     const ref = refOf(first.text);
     evidence.visible.push(first.text);
@@ -86,7 +86,7 @@ describe("S4 重复读取去重", () => {
     const ctx = (): ReadDedupContext => ({ conversationId: "c-noprobe", workspaceSignature: "ws" });
     await readWithDedup(name, ctx());
     const second = await readWithDedup(name, ctx());
-    expect(second.text).toContain("1|row-1");
+    expect(second.text).toContain("1:row-1");
     expect(second.text).not.toContain("[unchanged:");
     // 登记仍然发生:后续挂上证据的读取(同一全文仍在会话里)可以命中。
     const evidence = evidenceBox();
@@ -108,7 +108,7 @@ describe("S4 重复读取去重", () => {
     // 压缩:active 消息重建成摘要视图,原全文与短结果一并消失。
     evidence.visible.length = 0;
     const afterCompaction = await readWithDedup(name, ctx());
-    expect(afterCompaction.text).toContain("1|row-1");
+    expect(afterCompaction.text).toContain("1:row-1");
     expect(afterCompaction.text).not.toContain("[unchanged:");
   });
 
@@ -123,7 +123,7 @@ describe("S4 重复读取去重", () => {
 
     writeFileSync(join(dir, name), makeContent().replaceAll("row-", "line-"));
     const second = await readWithDedup(name, ctx());
-    expect(second.text).toContain("1|line-1");
+    expect(second.text).toContain("1:line-1");
     expect(second.text).not.toContain("[unchanged:");
     const newRef = refOf(second.text);
     expect(newRef).not.toBe(oldRef);
@@ -141,7 +141,7 @@ describe("S4 重复读取去重", () => {
     const first = await readWithDedup(name, { conversationId: "c-sig", workspaceSignature: "ws-a", probe: evidence.probe });
     evidence.visible.push(first.text);
     const otherWorkspace = await readWithDedup(name, { conversationId: "c-sig", workspaceSignature: "ws-b", probe: evidence.probe });
-    expect(otherWorkspace.text).toContain("1|row-1");
+    expect(otherWorkspace.text).toContain("1:row-1");
     expect(otherWorkspace.text).not.toContain("[unchanged:");
   });
 
@@ -153,7 +153,7 @@ describe("S4 重复读取去重", () => {
     const first = await readWithDedup(name, ctx());
     evidence.visible.push(first.text);
     const second = await readWithDedup(name, ctx());
-    expect(second.text).toContain("1|alpha");
+    expect(second.text).toContain("1:alpha");
     expect(second.text).not.toContain("[unchanged:");
   });
 
@@ -171,7 +171,7 @@ describe("S4 重复读取去重", () => {
     expect(second.text).toContain("more lines; nextOffset=151");
     // 不同 limit 是不同指纹:不受同文件其他窗口影响。
     const otherWindow = await readWithDedup(name, ctx(), { offset: 101, limit: 10 });
-    expect(otherWindow.text).toContain("101|line-101");
+    expect(otherWindow.text).toContain("101:line-101");
     expect(otherWindow.text).not.toContain("[unchanged:");
   });
 
@@ -188,7 +188,7 @@ describe("S4 重复读取去重", () => {
 
     // 0 号已被淘汰:即便旧标记仍在场也回全文;再次登记后第三次才短路。
     const again = await readWithDedup("dedup-cap-0.txt", ctx());
-    expect(again.text).toContain("1|row-1");
+    expect(again.text).toContain("1:row-1");
     expect(again.text).not.toContain("[unchanged:");
     evidence.visible.push(again.text);
     const third = await readWithDedup("dedup-cap-0.txt", ctx());

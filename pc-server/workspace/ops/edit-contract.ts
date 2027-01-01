@@ -23,6 +23,8 @@ export interface EditWriteInfo {
   wrote: boolean;
   /** 写入后的 revision(dryRun 时是"假如写入"的 revision)。 */
   revision: string;
+  /** true = 整文件删除(REM);回执不再附 revision。 */
+  deleted?: boolean;
 }
 
 export interface EditContract {
@@ -73,19 +75,20 @@ export function readEditContractArgs(
 
 /** 包装编辑操作:revision 复核 + dryRun 跳写。每次 createEditTool 都应新建一份。 */
 export function createEditContractOperations(base: EditOperations, contract: EditContract): EditOperations {
-  let basedOnRevision: string | null = null;
+  const basedOnRevisions = new Map<string, string>();
   return {
     access: (absolutePath) => base.access(absolutePath),
     readFile: async (absolutePath) => {
       const buffer = await base.readFile(absolutePath);
-      basedOnRevision = sha256Short(buffer);
+      basedOnRevisions.set(absolutePath, sha256Short(buffer));
       return buffer;
     },
     writeFile: async (absolutePath, content) => {
       const nextRevision = sha256Short(Buffer.from(content, "utf8"));
       if (contract.expectedRevision) {
         const currentRevision = sha256Short(await base.readFile(absolutePath));
-        if (basedOnRevision !== null && basedOnRevision !== currentRevision) {
+        const basedOnRevision = basedOnRevisions.get(absolutePath);
+        if (basedOnRevision !== undefined && basedOnRevision !== currentRevision) {
           throw new EditRevisionConflictError(
             contract.expectedRevision,
             currentRevision,
@@ -99,6 +102,28 @@ export function createEditContractOperations(base: EditOperations, contract: Edi
       if (!contract.dryRun) await base.writeFile(absolutePath, content);
       contract.onWrite?.({ wrote: !contract.dryRun, revision: nextRevision });
     },
+    removeFile: async (absolutePath) => {
+      if (contract.expectedRevision) {
+        const currentRevision = sha256Short(await base.readFile(absolutePath));
+        const basedOnRevision = basedOnRevisions.get(absolutePath);
+        if (basedOnRevision !== undefined && basedOnRevision !== currentRevision) {
+          throw new EditRevisionConflictError(contract.expectedRevision, currentRevision, "the file changed while the edit was being prepared");
+        }
+        if (currentRevision !== contract.expectedRevision) {
+          throw new EditRevisionConflictError(contract.expectedRevision, currentRevision, "the file has changed since it was read");
+        }
+      }
+      if (!contract.dryRun) {
+        if (!base.removeFile) throw new Error("removeFile operation is not available");
+        await base.removeFile(absolutePath);
+      }
+      contract.onWrite?.({ wrote: !contract.dryRun, revision: "", deleted: true });
+    },
+    moveFile: async (sourcePath, destinationPath) => {
+      if (contract.dryRun) return;
+      if (!base.moveFile) throw new Error("moveFile operation is not available");
+      await base.moveFile(sourcePath, destinationPath);
+    },
   };
 }
 
@@ -106,9 +131,13 @@ export function createEditContractOperations(base: EditOperations, contract: Edi
 export function annotateEditResult(output: WorkspaceToolOutput<unknown>, info: EditWriteInfo): WorkspaceToolOutput<unknown> {
   const first = output.content[0];
   if (!first || first.type !== "text") return output;
-  const text = info.wrote
-    ? `${first.text} New revision: ${info.revision}.`
-    : `Dry run: no file was written. ${first.text.replace("Successfully replaced", "Would replace")} Would-be revision: ${info.revision}.`;
+  const text = info.deleted
+    ? info.wrote
+      ? first.text
+      : `Dry run: no file was written. ${first.text.replace("Successfully deleted", "Would delete").replace("Successfully moved", "Would move")}`
+    : info.wrote
+      ? `${first.text} New revision: ${info.revision}.`
+      : `Dry run: no file was written. ${first.text.replace("Successfully applied", "Would apply").replace("Successfully replaced", "Would replace").replace("Successfully moved", "Would move")} Would-be revision: ${info.revision}.`;
   return {
     ...output,
     content: [{ type: "text", text }, ...output.content.slice(1)],
