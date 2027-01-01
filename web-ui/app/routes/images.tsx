@@ -115,7 +115,7 @@ export default function ImagesPage() {
               与对话工作区左栏「定宽卡片平移」同一观感。无命令式布局,状态即真相。 */}
           <div
             className={cn(
-              "relative h-full shrink-0 overflow-hidden transition-[width] duration-200 ease-linear",
+              "relative h-full shrink-0 overflow-hidden transition-[width] duration-200 ease-(--ds-ease-soft)",
               sidebarOpen ? "w-[17rem]" : "w-0",
             )}
           >
@@ -127,7 +127,7 @@ export default function ImagesPage() {
                 className={cn(
                   "ds-glass-sidebar flex h-full min-h-0 w-[16rem] shrink-0 flex-col overflow-hidden rounded-[18px]",
                   "bg-sidebar text-sidebar-foreground shadow-[var(--ds-elevation-100)]",
-                  "transition-transform duration-200 ease-linear",
+                  "transition-transform duration-200 ease-(--ds-ease-soft)",
                   !sidebarOpen && "-translate-x-[17rem]",
                 )}
               >

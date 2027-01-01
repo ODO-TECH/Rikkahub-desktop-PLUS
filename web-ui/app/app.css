@@ -140,11 +140,13 @@
   --ds-input-shadow-focus: 0px 0px 0.5px 0.5px rgba(0, 0, 0, 0.04), 0 0 0 3px color-mix(in srgb, var(--primary) 10%, transparent), 0.5px 0.5px 1px 0px rgba(0, 0, 0, 0.08);
   --ds-menu-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 2px 1px 5px 0 rgba(50, 48, 48, 0.06), 8px 6px 10px 0 rgba(50, 48, 48, 0.05), 18px 13px 13px 0 rgba(50, 48, 48, 0.03), 31px 24px 16px 0 rgba(50, 48, 48, 0.01);
   --ds-menu-shadow-inset: inset 0.5px 0.5px 0px 0px white;
-  --ds-ease-swift: cubic-bezier(0.33, 1, 0.68, 1);
-  --ds-ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  /* iOS 风格慢-快-慢标准曲线:起止缓、中段快,所有位移/缩放/淡入过渡共用。 */
+  --ds-ease-ios: cubic-bezier(0.4, 0, 0.2, 1);
+  --ds-ease-swift: var(--ds-ease-ios);
+  --ds-ease-soft: var(--ds-ease-ios);
   --ds-ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
   /* 入场显形曲线(reveal):淡入上移/缩放、Sheet 滑入共用,替代散落的硬编码曲线。 */
-  --ds-ease-reveal: cubic-bezier(0.16, 1, 0.3, 1);
+  --ds-ease-reveal: var(--ds-ease-ios);
   --ds-duration-fast: 180ms;
   --ds-duration-base: 240ms;
   --ds-duration-slow: 350ms;
@@ -637,6 +639,8 @@
 }
 
 @theme inline {
+  --default-transition-duration: var(--ds-duration-fast);
+  --default-transition-timing-function: var(--ds-ease-ios);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -1145,10 +1149,9 @@
 .toolbar-btn {
   background-color: var(--ds-on-surface) !important;
   transition:
-    background-color var(--ds-duration-slow) var(--ds-ease-soft),
-    color var(--ds-duration-slow) var(--ds-ease-soft),
-    transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
-    box-shadow 0.2s ease;
+    background-color var(--ds-duration-fast) var(--ds-ease-ios),
+    color var(--ds-duration-fast) var(--ds-ease-ios),
+    transform var(--ds-duration-fast) var(--ds-ease-ios);
 }
 .toolbar-btn:hover {
   background-color: var(--ds-on-surface-active) !important;
@@ -1177,17 +1180,15 @@
 /* 输入卡外壳:层叠环形阴影 + focus 抬升(参考项目 .chat-input-box) */
 .chat-input-box {
   background-color: var(--app-glass-surface);
-  -webkit-backdrop-filter: blur(26px) saturate(1.35);
-  backdrop-filter: blur(26px) saturate(1.35);
   box-shadow:
     inset 0 0 0 1px var(--app-glass-border),
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 2px 4px -1px color-mix(in srgb, var(--ds-brand-primary) 8%, transparent),
     0 22px 48px -24px rgba(25, 52, 92, 0.34);
   transition:
-    box-shadow var(--ds-motion-soft),
     transform var(--ds-motion-soft),
-    background-color var(--ds-motion-soft);
+    background-color var(--ds-motion-soft),
+    box-shadow var(--ds-motion-soft);
 }
 .chat-input-box:hover {
   background-color: var(--app-glass-surface-hover);
@@ -1215,13 +1216,9 @@
 /* 语音/发送动作钮:32px 圆钮,发送态品牌色填充,录音态展开(参考项目 .cpd-action-btn) */
 .cpd-action-btn {
   transition:
-    background-color var(--ds-duration-slow) var(--ds-ease-soft),
-    color var(--ds-duration-slow) var(--ds-ease-soft),
-    width var(--ds-duration-slow) var(--ds-ease-soft),
-    padding var(--ds-duration-slow) var(--ds-ease-soft),
-    transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
-    box-shadow 0.25s ease,
-    filter 0.2s ease;
+    background-color var(--ds-duration-fast) var(--ds-ease-ios),
+    color var(--ds-duration-fast) var(--ds-ease-ios),
+    transform var(--ds-duration-fast) var(--ds-ease-ios);
   overflow: hidden;
   white-space: nowrap;
   flex-shrink: 0;
@@ -1796,15 +1793,18 @@ body.rk-dragging-cursor * {
 
 
 /* ===== 通透玻璃面板 =====
-   侧栏 / 主面板 / 输入卡 / 设置弹窗 / 工作台面板 / 浮层菜单统一半透明玻璃 + backdrop blur. */
+   侧栏 / 主面板 / 输入卡 / 设置弹窗 / 工作台面板 / 浮层菜单统一高不透明度玻璃底色 + 高光描边。
+   不再使用大面积常驻 backdrop-filter:过渡动画走 GPU 合成,避免每帧重采样模糊造成卡顿。 */
 :root {
-  --app-glass-bg: color-mix(in srgb, var(--ds-surface-200) 42%, transparent);
-  --app-glass-sidebar-bg: color-mix(in srgb, var(--sidebar) 42%, transparent);
-  --app-glass-dialog-bg: color-mix(in srgb, var(--ds-surface-200) 86%, transparent);
-  --app-glass-nav-bg: color-mix(in srgb, var(--ds-surface-300) 68%, transparent);
-  --app-glass-list-bg: color-mix(in srgb, var(--sidebar) 70%, transparent);
-  --app-glass-card-bg: color-mix(in srgb, var(--ds-surface-100) 64%, transparent);
-  --app-glass-field-bg: color-mix(in srgb, var(--ds-surface-input) 74%, transparent);
+  /* 性能加固:大面积面板不再用常驻 backdrop-filter(Windows WebView2 每帧重采样会拖垮过渡),
+     改用高不透明度玻璃底色 + 高光描边保留通透观感。 */
+  --app-glass-bg: color-mix(in srgb, var(--ds-surface-200) 86%, transparent);
+  --app-glass-sidebar-bg: color-mix(in srgb, var(--sidebar) 84%, transparent);
+  --app-glass-dialog-bg: color-mix(in srgb, var(--ds-surface-200) 94%, transparent);
+  --app-glass-nav-bg: color-mix(in srgb, var(--ds-surface-300) 90%, transparent);
+  --app-glass-list-bg: color-mix(in srgb, var(--sidebar) 90%, transparent);
+  --app-glass-card-bg: color-mix(in srgb, var(--ds-surface-100) 82%, transparent);
+  --app-glass-field-bg: color-mix(in srgb, var(--ds-surface-input) 88%, transparent);
   --app-glass-border: rgba(255, 255, 255, 0.72);
   --app-glass-border-soft: rgba(255, 255, 255, 0.42);
   --app-glass-ring: rgba(30, 62, 105, 0.07);
@@ -1812,22 +1812,22 @@ body.rk-dragging-cursor * {
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     0 1px 2px rgba(30, 62, 105, 0.04),
     0 20px 48px -26px rgba(30, 62, 105, 0.28);
-  --app-glass-surface: color-mix(in srgb, var(--ds-surface-input) 68%, transparent);
-  --app-glass-surface-hover: color-mix(in srgb, var(--ds-surface-input) 78%, transparent);
-  --app-glass-chip-bg: color-mix(in srgb, var(--ds-surface-input) 54%, transparent);
-  --app-glass-chip-bg-hover: color-mix(in srgb, var(--ds-surface-input) 82%, transparent);
+  --app-glass-surface: color-mix(in srgb, var(--ds-surface-input) 90%, transparent);
+  --app-glass-surface-hover: color-mix(in srgb, var(--ds-surface-input) 95%, transparent);
+  --app-glass-chip-bg: color-mix(in srgb, var(--ds-surface-input) 82%, transparent);
+  --app-glass-chip-bg-hover: color-mix(in srgb, var(--ds-surface-input) 94%, transparent);
   --app-hero-ink: color-mix(in srgb, var(--foreground) 78%, var(--primary));
   --app-hero-accent: color-mix(in srgb, var(--primary) 82%, var(--foreground));
 }
 
 .dark {
-  --app-glass-bg: color-mix(in srgb, var(--ds-surface-200) 44%, transparent);
-  --app-glass-sidebar-bg: color-mix(in srgb, var(--sidebar) 42%, transparent);
-  --app-glass-dialog-bg: color-mix(in srgb, var(--ds-surface-200) 84%, transparent);
-  --app-glass-nav-bg: color-mix(in srgb, var(--ds-surface-300) 66%, transparent);
-  --app-glass-list-bg: color-mix(in srgb, var(--sidebar) 68%, transparent);
-  --app-glass-card-bg: color-mix(in srgb, var(--ds-surface-100) 62%, transparent);
-  --app-glass-field-bg: color-mix(in srgb, var(--ds-surface-input) 72%, transparent);
+  --app-glass-bg: color-mix(in srgb, var(--ds-surface-200) 86%, transparent);
+  --app-glass-sidebar-bg: color-mix(in srgb, var(--sidebar) 84%, transparent);
+  --app-glass-dialog-bg: color-mix(in srgb, var(--ds-surface-200) 93%, transparent);
+  --app-glass-nav-bg: color-mix(in srgb, var(--ds-surface-300) 90%, transparent);
+  --app-glass-list-bg: color-mix(in srgb, var(--sidebar) 88%, transparent);
+  --app-glass-card-bg: color-mix(in srgb, var(--ds-surface-100) 80%, transparent);
+  --app-glass-field-bg: color-mix(in srgb, var(--ds-surface-input) 86%, transparent);
   --app-glass-border: rgba(255, 255, 255, 0.11);
   --app-glass-border-soft: rgba(255, 255, 255, 0.07);
   --app-glass-ring: rgba(0, 0, 0, 0.3);
@@ -1835,34 +1835,28 @@ body.rk-dragging-cursor * {
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 1px 2px rgba(0, 0, 0, 0.3),
     0 22px 52px -26px rgba(0, 0, 0, 0.64);
-  --app-glass-surface: color-mix(in srgb, var(--ds-surface-input) 66%, transparent);
-  --app-glass-surface-hover: color-mix(in srgb, var(--ds-surface-input) 78%, transparent);
-  --app-glass-chip-bg: rgba(255, 255, 255, 0.055);
-  --app-glass-chip-bg-hover: rgba(255, 255, 255, 0.1);
+  --app-glass-surface: color-mix(in srgb, var(--ds-surface-input) 86%, transparent);
+  --app-glass-surface-hover: color-mix(in srgb, var(--ds-surface-input) 92%, transparent);
+  --app-glass-chip-bg: rgba(255, 255, 255, 0.08);
+  --app-glass-chip-bg-hover: rgba(255, 255, 255, 0.14);
 }
 
 
 /* 玻璃浮卡:主面板 / 设置内容面 */
 .ds-glass-pane {
   background-color: var(--app-glass-bg);
-  -webkit-backdrop-filter: blur(28px) saturate(1.35);
-  backdrop-filter: blur(28px) saturate(1.35);
   box-shadow: inset 0 0 0 1px var(--app-glass-border);
 }
 
 /* 侧栏卡 / 工作台浮卡:底色取自侧栏令牌,花色主题深侧栏同样通透 */
 .ds-glass-sidebar {
   background-color: var(--app-glass-sidebar-bg);
-  -webkit-backdrop-filter: blur(26px) saturate(1.3);
-  backdrop-filter: blur(26px) saturate(1.3);
   box-shadow: inset 0 0 0 1px var(--app-glass-border);
 }
 
 /* 设置模态(桌面端):半透明玻璃壳 + 玻璃左栏,背后压暗的会话仍能透出模糊光感 */
 .ds-glass-dialog {
   background-color: var(--app-glass-dialog-bg);
-  -webkit-backdrop-filter: blur(32px) saturate(1.35);
-  backdrop-filter: blur(32px) saturate(1.35);
   box-shadow:
     inset 0 0 0 1px var(--app-glass-border),
     inset 0 1px 0 var(--app-glass-border-soft);
@@ -1870,16 +1864,12 @@ body.rk-dragging-cursor * {
 
 .ds-glass-dialog-nav {
   background-color: var(--app-glass-nav-bg);
-  -webkit-backdrop-filter: blur(24px) saturate(1.3);
-  backdrop-filter: blur(24px) saturate(1.3);
   box-shadow: inset -1px 0 0 var(--app-glass-border-soft);
 }
 
 /* 设置二级列表列:与弹窗左导航同级的侧栏卡,半透明 + 模糊 */
 .ds-glass-list {
   background-color: var(--app-glass-list-bg);
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
-  backdrop-filter: blur(22px) saturate(1.25);
   border-radius: var(--ds-radius-lg);
   box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
 }
@@ -1890,8 +1880,6 @@ body.rk-dragging-cursor * {
 [data-slot="select-content"],
 [data-slot="dropdown-menu-content"] {
   background-color: color-mix(in srgb, var(--ds-menu-bg) 84%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(1.3);
-  backdrop-filter: blur(20px) saturate(1.3);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -1907,8 +1895,6 @@ body.rk-dragging-cursor * {
 .ds-sidebar-actions {
   background: color-mix(in srgb, var(--sidebar-module-card-bg) 62%, transparent);
   box-shadow: inset 0 0 0 1px var(--app-glass-ring);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
 }
 
 .ds-sidebar-new-chat {
@@ -1919,10 +1905,7 @@ body.rk-dragging-cursor * {
   );
   color: var(--ds-brand-primary) !important;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-brand-primary) 18%, transparent);
-  transition:
-    transform 0.2s var(--ds-ease-soft),
-    background 0.2s ease,
-    box-shadow 0.2s ease;
+  transition: transform var(--ds-duration-fast) var(--ds-ease-ios);
 }
 
 .ds-sidebar-new-chat:hover {
@@ -1949,7 +1932,7 @@ body.rk-dragging-cursor * {
   flex-direction: column;
   align-items: center;
   gap: 1.05rem;
-  animation: ds-hero-enter 0.75s cubic-bezier(0.22, 0.8, 0.26, 1) both;
+  animation: ds-hero-enter 0.6s var(--ds-ease-ios) both;
 }
 
 .ds-hero-title {
@@ -1971,28 +1954,16 @@ body.rk-dragging-cursor * {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: ds-hero-pan 16s ease-in-out infinite alternate;
 }
 
 @keyframes ds-hero-enter {
   from {
     opacity: 0;
     transform: translateY(14px);
-    filter: blur(6px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
-  }
-}
-
-@keyframes ds-hero-pan {
-  from {
-    background-position: 0% 50%;
-  }
-  to {
-    background-position: 100% 50%;
   }
 }
 
@@ -2011,14 +1982,10 @@ body.rk-dragging-cursor * {
   font-weight: 500;
   color: var(--ds-text-secondary);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   transition:
-    transform 0.18s var(--ds-ease-soft),
-    background-color 0.2s ease,
-    color 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
+    transform var(--ds-duration-fast) var(--ds-ease-ios),
+    background-color var(--ds-duration-fast) var(--ds-ease-ios),
+    color var(--ds-duration-fast) var(--ds-ease-ios);
 }
 
 .ds-suggestion-chip:hover:not(:disabled) {
@@ -2062,7 +2029,7 @@ body.rk-dragging-cursor * {
   background-color: var(--app-glass-surface-hover);
 }
 
-/* 设置二级界面统一玻璃:卡片/列表行/折叠块/输入控件半透明 + 模糊 */
+/* 设置面板外层已做背景模糊，滚动区域内的行和控件仅叠加半透明底色。 */
 .ds-settings-surface :is(
   [class~="bg-[var(--ds-on-surface)]"],
   [class~="bg-[var(--ds-surface-100)]"],
@@ -2073,10 +2040,8 @@ body.rk-dragging-cursor * {
   [class~="bg-[var(--card)]"],
   [class~="bg-background"],
   [class~="bg-card"]
-) {
+):not([data-slot="checkbox"]):not([data-slot="radio-group-item"]) {
   background-color: var(--app-glass-card-bg);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
 }
 
 .ds-settings-surface :is(
@@ -2089,15 +2054,13 @@ body.rk-dragging-cursor * {
   [class~="bg-[var(--card)]"],
   [class~="bg-background"],
   [class~="bg-card"]
-)[class*="rounded-"] {
+):not([data-slot="checkbox"]):not([data-slot="radio-group-item"])[class*="rounded-"] {
   box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
 }
 
 /* 选中的列表项/主题卡:主色淡染玻璃,保留选中态辨识度 */
 .ds-settings-surface [class~="bg-[var(--ds-on-surface-active)]"] {
   background-color: color-mix(in srgb, var(--primary) 12%, var(--app-glass-card-bg));
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
 }
 
 /* 仅有描边的折叠块/分组块同样改玻璃 */
@@ -2106,8 +2069,6 @@ body.rk-dragging-cursor * {
   [class~="border-[var(--ds-divider)]"][class~="rounded-[var(--ds-radius-lg)]"]
 ) {
   background-color: var(--app-glass-card-bg);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
   box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
 }
 
@@ -2120,8 +2081,6 @@ body.rk-dragging-cursor * {
   [data-slot="select-trigger"]
 ) {
   background-color: var(--app-glass-field-bg);
-  -webkit-backdrop-filter: blur(14px) saturate(1.18);
-  backdrop-filter: blur(14px) saturate(1.18);
   box-shadow: inset 0 0 0 1px var(--app-glass-border-soft);
 }
 
@@ -2131,14 +2090,7 @@ body.rk-dragging-cursor * {
   [data-slot="input"],
   [data-slot="textarea"],
   [data-slot="select-trigger"]
-):focus,
-.ds-settings-surface :is(
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
-  textarea,
-  [data-slot="input"],
-  [data-slot="textarea"],
-  [data-slot="select-trigger"]
-):focus-visible {
+):is(:focus, :focus-visible) {
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--primary) 42%, transparent),
     0 0 0 3px color-mix(in srgb, var(--primary) 10%, transparent);
@@ -2154,7 +2106,7 @@ body.rk-dragging-cursor * {
   [class~="bg-[var(--card)]"],
   [class~="bg-background"],
   [class~="bg-card"]
-) {
+):not([data-slot="checkbox"]):not([data-slot="radio-group-item"]) {
   background-color: var(--app-glass-card-bg);
 }
 

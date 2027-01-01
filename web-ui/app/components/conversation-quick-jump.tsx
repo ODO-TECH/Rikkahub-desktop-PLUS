@@ -1,20 +1,68 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 
+import type { MessageDto } from "~/types";
 import { cn } from "~/lib/utils";
 
 export function getConversationMessageAnchorId(messageId: string): string {
   return `message-anchor-${messageId}`;
 }
 
-export interface ConversationQuickJumpItem {
-  id: string;
-  role: string;
-  preview?: string;
+function truncatePreviewText(value: string, maxLength = 48): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+
+  return `${value.slice(0, maxLength)}...`;
+}
+
+function getQuickJumpPreview(
+  message: MessageDto,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  for (const part of message.parts) {
+    if (part.type !== "text") continue;
+    const text = part.text.trim();
+    if (text) return truncatePreviewText(text.replace(/\s+/g, " "));
+  }
+
+  const fallbackPart = message.parts.find(Boolean);
+  if (!fallbackPart) return t("conversations.preview.empty_message");
+
+  switch (fallbackPart.type) {
+    case "image":
+      return t("conversations.preview.image");
+    case "video":
+      return t("conversations.preview.video");
+    case "audio":
+      return t("conversations.preview.audio");
+    case "document":
+      return fallbackPart.fileName.trim().length > 0
+        ? t("conversations.preview.document_with_name", {
+            name: truncatePreviewText(fallbackPart.fileName.trim(), 32),
+          })
+        : t("conversations.preview.document");
+    case "reasoning":
+      return fallbackPart.reasoning.trim().length > 0
+        ? truncatePreviewText(fallbackPart.reasoning.trim().replace(/\s+/g, " "))
+        : t("conversations.preview.thinking");
+    case "tool":
+      return fallbackPart.toolName.trim().length > 0
+        ? t("conversations.preview.tool_with_name", {
+            name: truncatePreviewText(fallbackPart.toolName.trim(), 32),
+          })
+        : t("conversations.preview.tool_call");
+    case "loading":
+      return t("conversations.preview.thinking");
+    case "notice":
+      return truncatePreviewText(fallbackPart.title.trim().replace(/\s+/g, " "));
+    case "text":
+      return t("conversations.preview.empty_message");
+  }
 }
 
 interface ConversationQuickJumpProps {
-  items: ConversationQuickJumpItem[];
+  items: readonly { message: MessageDto }[];
   /** 当前视口顶部消息的下标(由虚拟列表的 rangeChanged 提供)。虚拟化后无法用 DOM anchor
    * 精确算"滚动线上方最后一条",用视口顶部 startIndex 近似,语义足够定位。 */
   activeIndex: number;
@@ -63,14 +111,14 @@ function getRoleLabel(
 // 每次重渲染(如流式期间)全量重画。现在行是纯展示按钮,预览浮层收敛为组件级
 // 单例(见下方 hover 面板):实例数 O(n)→O(1),active 变化只重画新旧两行。
 const QuickJumpRow = React.memo(function QuickJumpRow({
-  item,
+  role,
   index,
   isActive,
   onItemClick,
   onHover,
   onLeave,
 }: {
-  item: ConversationQuickJumpItem;
+  role: string;
   index: number;
   isActive: boolean;
   onItemClick: (index: number) => void;
@@ -78,7 +126,7 @@ const QuickJumpRow = React.memo(function QuickJumpRow({
   onLeave: () => void;
 }) {
   const { t } = useTranslation();
-  const roleLabel = getRoleLabel(item.role, t);
+  const roleLabel = getRoleLabel(role, t);
 
   return (
     <button
@@ -100,14 +148,14 @@ const QuickJumpRow = React.memo(function QuickJumpRow({
       <span
         className={cn(
           "h-1.5 w-5 rounded-full transition-colors",
-          getRoleLineClass(item.role),
+          getRoleLineClass(role),
           isActive && "bg-foreground/80",
         )}
       />
       <span
         className={cn(
           "size-1.5 rounded-full transition-opacity duration-200",
-          getRoleDotClass(item.role),
+          getRoleDotClass(role),
           isActive ? "animate-pulse opacity-100" : "opacity-0",
         )}
       />
@@ -121,6 +169,7 @@ export const ConversationQuickJump = React.memo(function ConversationQuickJump({
   onItemClick,
 }: ConversationQuickJumpProps) {
   const { t } = useTranslation();
+  const { t: pageT } = useTranslation("page");
   const canQuickJump = items.length > 1;
   const safeActiveIndex = Math.max(0, Math.min(activeIndex, items.length - 1));
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -164,7 +213,8 @@ export const ConversationQuickJump = React.memo(function ConversationQuickJump({
     return null;
   }
 
-  const hoveredItem = hovered ? items[hovered.index] : undefined;
+  // 只为悬停或键盘聚焦的消息提取预览，流式更新不影响历史按钮。
+  const hoveredItem = hovered ? items[hovered.index]?.message : undefined;
 
   return (
     // 轨道悬在消息列(max-w-3xl=48rem)右侧外沿。只有容器比消息列宽出足够 gutter 时才
@@ -178,10 +228,10 @@ export const ConversationQuickJump = React.memo(function ConversationQuickJump({
           className="flex min-h-0 flex-col items-start gap-1 overflow-y-auto"
           onMouseLeave={clearHover}
         >
-          {items.map((item, index) => (
+          {items.map(({ message }, index) => (
             <QuickJumpRow
-              key={`quick-jump-${item.id}`}
-              item={item}
+              key={`quick-jump-${message.id}`}
+              role={message.role}
               index={index}
               isActive={index === safeActiveIndex}
               onItemClick={onItemClick}
@@ -203,7 +253,7 @@ export const ConversationQuickJump = React.memo(function ConversationQuickJump({
             <div className="text-mini text-background/75">
               {hovered.index + 1}/{items.length} · {getRoleLabel(hoveredItem.role, t)}
             </div>
-            <div>{hoveredItem.preview?.trim() || t("quick_jump.no_preview")}</div>
+            <div>{getQuickJumpPreview(hoveredItem, pageT).trim() || t("quick_jump.no_preview")}</div>
           </div>
         </div>
       ) : null}

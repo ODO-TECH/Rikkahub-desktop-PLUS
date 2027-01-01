@@ -6,7 +6,6 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ConversationQuickJump,
   getConversationMessageAnchorId,
-  type ConversationQuickJumpItem,
 } from "~/components/conversation-quick-jump";
 import { ConversationSidebar } from "~/components/conversation-sidebar";
 import { ConversationEmptyState } from "~/components/extended/conversation";
@@ -63,9 +62,8 @@ import { exportTextFile } from "~/lib/export-file";
 import { refreshSettingsStore } from "~/lib/settings-sync";
 import { cn } from "~/lib/utils";
 import {
-  buildCompactionAnchors,
+  resolveCompactionTimeline,
   compactionAfterMessage,
-  compactionAnchorEntries,
   compactionDividerBelow,
   COMPRESS_KEEP_RECENT_DEFAULT,
   COMPRESS_RATIO_DEFAULT,
@@ -74,10 +72,8 @@ import {
   COMPRESS_RATIO_WARN,
   compressRatioToTargetTokens,
   contextWarningPercent,
-  latestCompactionPlacement,
   normalizeCompressKeepRecent,
   normalizeCompressRatio,
-  type CompactionAnchorInfo,
 } from "~/lib/compaction";
 import api, { ApiError } from "~/services/api";
 import { useChatInputStore } from "~/stores";
@@ -165,6 +161,10 @@ import { PC_SEGMENTED_HTTP_ASR_TYPES } from "@server/foundation/types";
 interface SelectedNodeMessage {
   node: MessageNodeDto;
   message: MessageNodeDto["messages"][number];
+}
+
+function selectedMessage(node: MessageNodeDto) {
+  return node.messages[node.selectIndex] ?? node.messages[0];
 }
 
 function ConversationSystemPromptButton({
@@ -432,7 +432,7 @@ function WorkbenchSide({
         aria-label={t("workbench.resize", "调整文件侧边栏宽度")}
         onPointerDown={startDrag}
         className={cn(
-          "relative z-10 w-2 shrink-0 cursor-col-resize touch-none transition-[width] duration-200 ease-linear",
+          "relative z-10 w-2 shrink-0 cursor-col-resize touch-none transition-[width] duration-[360ms] ease-(--ds-ease-soft)",
           "after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition-colors hover:after:bg-border/70",
           !open && "pointer-events-none w-0",
         )}
@@ -440,7 +440,7 @@ function WorkbenchSide({
       <div
         className={cn(
           "relative h-full shrink-0 overflow-hidden",
-          !dragging && "transition-[width] duration-200 ease-linear",
+          !dragging && "transition-[width] duration-[360ms] ease-(--ds-ease-soft)",
         )}
         style={{ width: open ? displayWidth : 0 }}
       >
@@ -467,62 +467,6 @@ function WorkbenchSide({
 
 function createHomeDraftId() {
   return `home-${uuidv4()}`;
-}
-
-function truncatePreviewText(value: string, maxLength = 48): string {
-  if (value.length <= maxLength) {
-    return value;
-  }
-
-  return `${value.slice(0, maxLength)}...`;
-}
-
-function getQuickJumpPreview(
-  message: MessageDto,
-  t: (key: string, options?: Record<string, unknown>) => string,
-): string {
-  const textPreview = message.parts
-    .filter((part): part is Extract<UIMessagePart, { type: "text" }> => part.type === "text")
-    .map((part) => part.text.trim())
-    .find((text) => text.length > 0);
-
-  if (textPreview) {
-    return truncatePreviewText(textPreview.replace(/\s+/g, " "));
-  }
-
-  const fallbackPart = message.parts.find(Boolean);
-  if (!fallbackPart) return t("conversations.preview.empty_message");
-
-  switch (fallbackPart.type) {
-    case "image":
-      return t("conversations.preview.image");
-    case "video":
-      return t("conversations.preview.video");
-    case "audio":
-      return t("conversations.preview.audio");
-    case "document":
-      return fallbackPart.fileName.trim().length > 0
-        ? t("conversations.preview.document_with_name", {
-            name: truncatePreviewText(fallbackPart.fileName.trim(), 32),
-          })
-        : t("conversations.preview.document");
-    case "reasoning":
-      return fallbackPart.reasoning.trim().length > 0
-        ? truncatePreviewText(fallbackPart.reasoning.trim().replace(/\s+/g, " "))
-        : t("conversations.preview.thinking");
-    case "tool":
-      return fallbackPart.toolName.trim().length > 0
-        ? t("conversations.preview.tool_with_name", {
-            name: truncatePreviewText(fallbackPart.toolName.trim(), 32),
-          })
-        : t("conversations.preview.tool_call");
-    case "loading":
-      return t("conversations.preview.thinking");
-    case "notice":
-      return truncatePreviewText(fallbackPart.title.trim().replace(/\s+/g, " "));
-    case "text":
-      return t("conversations.preview.empty_message");
-  }
 }
 
 function isAttachmentPart(
@@ -907,14 +851,13 @@ const QuickJumpOverlay = React.forwardRef<
   {
     seedKey: string;
     initialIndex: number;
-    itemCount: number;
     isAtBottom: boolean;
     isAtTop: boolean;
-    items: ConversationQuickJumpItem[];
+    items: SelectedNodeMessage[];
     onItemClick: (index: number) => void;
   }
 >(function QuickJumpOverlay(
-  { seedKey, initialIndex, itemCount, isAtBottom, isAtTop, items, onItemClick },
+  { seedKey, initialIndex, isAtBottom, isAtTop, items, onItemClick },
   ref,
 ) {
   const [range, setRange] = React.useState({ start: initialIndex, end: initialIndex });
@@ -934,7 +877,7 @@ const QuickJumpOverlay = React.forwardRef<
     [],
   );
   const activeIndex = isAtBottom
-    ? itemCount - 1
+    ? items.length - 1
     : isAtTop
       ? 0
       : Math.round((range.start + range.end) / 2);
@@ -1014,39 +957,19 @@ const ConversationTimeline = React.memo(
     const awaitingApproval = useConversationEngineStatus(activeId)?.phase === "awaiting_approval";
     const conversationTitle = detail?.title ?? "";
     const conversationAssistantId = detail?.assistantId ?? null;
-    const selectedNodeMessages = React.useMemo<SelectedNodeMessage[]>(() => {
-      if (!detail) return [];
-      return detail.messages.map((node) => ({
-        node,
-        message: node.messages[node.selectIndex] ?? node.messages[0],
-      }));
-    }, [detail]);
-    // 压缩判定的时间线投影(三处共用一份,避免各写一遍节点→选中消息的映射)。
-    const compactionTimelineNodes = React.useMemo(() => {
-      if (!detail) return [];
-      return detail.messages.map((node) => ({
-        messages: node.messages,
-        selectedId: (node.messages[node.selectIndex] ?? node.messages[0])?.id ?? "",
-      }));
-    }, [detail]);
-    // 压缩记录 → 分割线锚点详情。切点可能落在非当前分支上,所以按节点成员查找;
-    // 旧的 cut 注解若找不到对应记录(历史版本数据)就只画线、不提供可点入口。
-    const compactionAnchors = React.useMemo(() => {
-      if (!detail) return new Map<string, CompactionAnchorInfo>();
-      return buildCompactionAnchors(detail.engineCompactions, compactionTimelineNodes);
-    }, [detail, compactionTimelineNodes]);
-    // S5:折叠区可能覆盖多个并列生效块,折叠卡要把它们全部摊出来(只显示末块会让
-    // 用户以为早期摘要丢了,而模型其实全都拿着)。按锚点顺序,带 anchorId 供逐块详情。
-    const compactionBlockEntries = React.useMemo(() => {
-      if (!detail) return [];
-      return compactionAnchorEntries(detail.engineCompactions, compactionTimelineNodes);
-    }, [detail, compactionTimelineNodes]);
-    // 最新一条有效压缩记录的位置:锚点及其之前的原文默认折叠,锚点那一行换成摘要卡。
-    // 数组本身不裁剪(切分支/翻页/搜索都按下标工作),折叠只在渲染层把旧行压成 0 高。
-    const compactionPlacement = React.useMemo(() => {
-      if (!detail) return null;
-      return latestCompactionPlacement(detail.engineCompactions, compactionTimelineNodes);
-    }, [detail, compactionTimelineNodes]);
+    const nodes = detail?.messages;
+    const selectedNodeMessages = React.useMemo<SelectedNodeMessage[]>(
+      () => nodes?.map((node) => ({ node, message: selectedMessage(node) })) ?? [],
+      [nodes],
+    );
+    const {
+      anchors: compactionAnchors,
+      entries: compactionBlockEntries,
+      placement: compactionPlacement,
+    } = React.useMemo(
+      () => resolveCompactionTimeline(detail?.engineCompactions, nodes ?? []),
+      [detail?.engineCompactions, nodes],
+    );
     // 压缩摘要卡上的「待确认记忆候选」:实验总开关 + 压缩后置候选都开才请求,
     // 否则不产生任何额外网络请求。失败静默为 0,不打扰阅读。
     const compactionCandidateCount = useCompactionCandidateCount(
@@ -1079,13 +1002,12 @@ const ConversationTimeline = React.memo(
     const liveContextReserve = useCurrentContextReserve();
     const contextWarning = React.useMemo(() => {
       if (!detail || detail.workspaceId) return null;
-      const node = detail.messages.at(-1);
-      const message = node ? (node.messages[node.selectIndex] ?? node.messages[0]) : null;
+      const message = selectedNodeMessages.at(-1)?.message;
       if (!message || message.role !== "ASSISTANT" || !message.usage) return null;
       // 刚压缩完:最后一条回复的 usage 还是压缩前的窗口量,提示会与压缩动作自相矛盾。
       if (compactionAfterMessage(detail.engineCompactions, message.createdAt)) return null;
       return contextWarningPercent(message.usage, liveContextLimit, liveContextReserve);
-    }, [detail, liveContextLimit, liveContextReserve]);
+    }, [detail, selectedNodeMessages, liveContextLimit, liveContextReserve]);
     const canQuickJump =
       Boolean(activeId) && !detailLoading && !detailError && selectedNodeMessages.length > 1;
     const assistant = React.useMemo(() => {
@@ -1251,25 +1173,22 @@ const ConversationTimeline = React.memo(
       async (messageId: string) => {
         // I-2:默认选中"该消息及之前所有"需要完整历史;窗口化时先拉全量。拿不到完整
         // 历史(网络失败)则放弃进入选择模式——绝不拿截断的数据当作全部内容分享。
-        let source = selectedNodeMessages;
-        if (activeId && nodesOffset > 0) {
-          const full = await ensureFullConversationDetail(activeId);
-          if (!full) return;
-          source = full.messages.map((node) => ({
-            node,
-            message: node.messages[node.selectIndex] ?? node.messages[0],
-          }));
-        }
-        const idx = source.findIndex((item) => item.message.id === messageId);
-        if (idx < 0) return;
+        if (!activeId) return;
+        // 点击时读取最新分支，避免每次流式更新都改变历史消息的 onShare 引用。
+        const current = useConversationStore.getState().entries[activeId]?.detail;
+        const source = current?.nodesOffset ? await ensureFullConversationDetail(activeId) : current;
+        if (!source) return;
         const ids = new Set<string>();
-        for (let i = 0; i <= idx; i++) {
-          ids.add(source[i].message.id);
+        for (const node of source.messages) {
+          const id = selectedMessage(node).id;
+          ids.add(id);
+          if (id === messageId) break;
         }
+        if (!ids.has(messageId)) return;
         setShareSelectedIds(ids);
         setShareSelecting(true);
       },
-      [activeId, nodesOffset, selectedNodeMessages],
+      [activeId],
     );
 
     const handleToggleSelect = React.useCallback((messageId: string) => {
@@ -1490,40 +1409,23 @@ const ConversationTimeline = React.memo(
       setIsAtTop(false);
     }
 
-    // 轮次条条目身份保持(D 族支柱③):以消息对象为键的 WeakMap 缓存 ——
-    // applyNodeUpdate 保持未变节点的引用稳定,流式期间只有正在打字那条未命中、
-    // 重算 preview 并重建条目;其余条目引用原样复用,行级 memo 得以生效,
-    // 也免掉了每 chunk 对全量消息重跑 preview 提取。语言切换(t 变)整表作废重建。
-    const quickJumpCacheRef = React.useRef<{
-      t: unknown;
-      map: WeakMap<MessageDto, ConversationQuickJumpItem>;
-    } | null>(null);
-    if (quickJumpCacheRef.current === null || quickJumpCacheRef.current.t !== t) {
-      quickJumpCacheRef.current = { t, map: new WeakMap() };
-    }
-    const quickJumpCache = quickJumpCacheRef.current.map;
-    const quickJumpItems = React.useMemo(
-      () =>
-        selectedNodeMessages.map(({ message }) => {
-          const hit = quickJumpCache.get(message);
-          if (hit) return hit;
-          const item: ConversationQuickJumpItem = {
-            id: message.id,
-            role: message.role,
-            preview: getQuickJumpPreview(message, t),
-          };
-          quickJumpCache.set(message, item);
-          return item;
-        }),
-      [quickJumpCache, selectedNodeMessages, t],
-    );
     // 折叠时轮次条只列可见消息(摘要卡占掉锚点那一行);点击/范围下标再换算回完整数组,
     // 避免跳进 0 高的隐藏行。
     const quickJumpOffset =
       compactionFolded && compactionPlacement ? compactionPlacement.anchorNodeIndex + 1 : 0;
     const visibleQuickJumpItems = React.useMemo(
-      () => (quickJumpOffset > 0 ? quickJumpItems.slice(quickJumpOffset) : quickJumpItems),
-      [quickJumpItems, quickJumpOffset],
+      () => (quickJumpOffset ? selectedNodeMessages.slice(quickJumpOffset) : selectedNodeMessages),
+      [selectedNodeMessages, quickJumpOffset],
+    );
+    const handleQuickJump = React.useCallback(
+      (index: number) => {
+        virtuosoRef.current?.scrollToIndex({
+          index: index + quickJumpOffset,
+          behavior: "smooth",
+          align: "start",
+        });
+      },
+      [quickJumpOffset],
     );
 
     return (
@@ -1796,17 +1698,10 @@ const ConversationTimeline = React.memo(
                 ref={quickJumpRangeRef}
                 seedKey={`${activeId ?? "home"}:${selectedNodeMessages.length === 0}:${quickJumpOffset}`}
                 initialIndex={Math.max(0, initialLocation.index - quickJumpOffset)}
-                itemCount={visibleQuickJumpItems.length}
                 isAtBottom={isAtBottom}
                 isAtTop={isAtTop}
                 items={visibleQuickJumpItems}
-                onItemClick={(index) =>
-                  virtuosoRef.current?.scrollToIndex({
-                    index: index + quickJumpOffset,
-                    behavior: "smooth",
-                    align: "start",
-                  })
-                }
+                onItemClick={handleQuickJump}
               />
             ) : null}
           </>
@@ -1814,9 +1709,13 @@ const ConversationTimeline = React.memo(
         <ShareExportDialog
           open={shareDialogOpen}
           onOpenChange={setShareDialogOpen}
-          messages={selectedNodeMessages
-            .filter((item) => shareSelectedIds.has(item.message.id))
-            .map((item) => item.message)}
+          messages={
+            shareDialogOpen
+              ? selectedNodeMessages
+                  .filter((item) => shareSelectedIds.has(item.message.id))
+                  .map((item) => item.message)
+              : []
+          }
           title={conversationTitle ?? ""}
         />
         <CompactionDetailDialog

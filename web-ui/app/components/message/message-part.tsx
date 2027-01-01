@@ -32,28 +32,142 @@ import { useSettingsStore } from "~/stores";
 // 「折叠全部工作步骤」(displaySetting.collapseAllSteps)只改默认收起深度,不改主权:
 // 用户展开过的卡照常全展开;开开关后收起深度 2 → 0(整卡只留一行),流式中留 1 条
 // 让进度可见。
-function ThinkingChainBlock({
-  expandKey,
-  streaming,
-  ...chainProps
-}: Omit<ChainOfThoughtProps<ThinkingStep>, "expanded" | "onExpandedChange"> & {
+interface ThinkingChainBlockProps {
   expandKey: string;
   streaming: boolean;
-}) {
-  const expanded = useChainExpandStore((state) => state.expandedByKey[expandKey] ?? false);
-  const setExpanded = useChainExpandStore((state) => state.setExpanded);
-  const collapseAll = useSettingsStore(
-    (state) => state.settings?.displaySetting?.collapseAllSteps === true,
-  );
-  return (
-    <ChainOfThought
-      {...chainProps}
-      collapsedVisibleCount={collapseAll ? (streaming ? 1 : 0) : 2}
-      expanded={expanded}
-      onExpandedChange={(next) => setExpanded(expandKey, next)}
-    />
-  );
+  steps: ThinkingStep[];
+  loading: boolean;
+  messageCreatedAt?: string;
+  messageFinishedAt?: string | null;
+  awaitingApproval?: boolean;
+  onToolApproval?: MessagePartsProps["onToolApproval"];
 }
+
+// 步骤级 memo:思考链因新步骤/当前思考增量重渲时,未变化的旧步骤(尤其展开的
+// 11 条工具卡)跳过 reconciliation;流式正文 token 与它们完全无关。
+const MemoReasoningStepPart = React.memo(ReasoningStepPart);
+const MemoWorkspaceActionStep = React.memo(WorkspaceActionStep);
+const MemoToolStepPart = React.memo(ToolStepPart);
+
+function thinkingStepsEqual(a: ThinkingStep[], b: ThinkingStep[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === y) continue;
+    if (x.type !== y.type || x.partIndex !== y.partIndex) return false;
+    if (x.type === "reasoning" && x.reasoning !== (y as typeof x).reasoning) return false;
+    if (x.type === "tool" && x.tool !== (y as typeof x).tool) return false;
+    if (x.type === "notice" && x.notice !== (y as typeof x).notice) return false;
+  }
+  return true;
+}
+
+// 流式正文每个 delta 都会重建 MessageParts;只要思考链的步骤 part 引用没变
+// (applyTextDelta 只替换被追加的那一个 part,其余引用保持稳定),整块跳过重渲染。
+// 否则用户展开工作步骤后,每吐一个 token 都要把展开的全部步骤卡重绘一遍,
+// 主线程被占满 → 视觉上退化成"一个 token 一个 token"地输出。
+const ThinkingChainBlock = React.memo(
+  function ThinkingChainBlock({
+    expandKey,
+    streaming,
+    steps,
+    loading,
+    messageCreatedAt,
+    messageFinishedAt,
+    awaitingApproval,
+    onToolApproval,
+  }: ThinkingChainBlockProps) {
+    const { t } = useTranslation("message");
+    const expanded = useChainExpandStore((state) => state.expandedByKey[expandKey] ?? false);
+    const setExpanded = useChainExpandStore((state) => state.setExpanded);
+    const collapseAll = useSettingsStore(
+      (state) => state.settings?.displaySetting?.collapseAllSteps === true,
+    );
+    const renderStep = React.useCallback<ChainOfThoughtProps<ThinkingStep>["renderStep"]>(
+      (step, _stepIndex, { isFirst, isLast }) => {
+        if (step.type === "reasoning") {
+          const stepKey = step.reasoning.createdAt ?? `part-${step.partIndex}`;
+          return (
+            <MemoReasoningStepPart
+              key={stepKey}
+              reasoning={step.reasoning}
+              messageLoading={loading}
+              isFirst={isFirst}
+              isLast={isLast}
+            />
+          );
+        }
+
+        if (step.type === "notice") {
+          return (
+            <NoticeStepPart
+              key={`notice-${step.partIndex}`}
+              notice={step.notice}
+              isFirst={isFirst}
+              isLast={isLast}
+            />
+          );
+        }
+
+        const stepKey = step.tool.toolCallId || `part-${step.partIndex}`;
+        if (isWorkspaceActionTool(step.tool.toolName)) {
+          // 工作区动作步骤:传消息级 loading(bash 流式中已有输出仍在运行,
+          // 终局以结构化 exitCode 为准,由步骤内部的 finished 判定)。
+          return (
+            <MemoWorkspaceActionStep
+              key={stepKey}
+              tool={step.tool}
+              loading={loading}
+              messageCreatedAt={messageCreatedAt}
+              messageFinishedAt={messageFinishedAt}
+              isFirst={isFirst}
+              isLast={isLast}
+            />
+          );
+        }
+        return (
+          <MemoToolStepPart
+            key={stepKey}
+            tool={step.tool}
+            loading={loading && step.tool.output.length === 0}
+            messageCreatedAt={messageCreatedAt}
+            messageFinishedAt={messageFinishedAt}
+            awaitingApproval={awaitingApproval}
+            onToolApproval={onToolApproval}
+            isFirst={isFirst}
+            isLast={isLast}
+          />
+        );
+      },
+      [loading, messageCreatedAt, messageFinishedAt, awaitingApproval, onToolApproval],
+    );
+    return (
+      <ChainOfThought
+        className="my-1"
+        collapseLabel={t("message_parts.collapse_work_steps")}
+        showMoreLabel={(hiddenCount) =>
+          t("message_parts.expand_work_steps", { count: hiddenCount })
+        }
+        steps={steps}
+        renderStep={renderStep}
+        collapsedVisibleCount={collapseAll ? (streaming ? 1 : 0) : 2}
+        expanded={expanded}
+        onExpandedChange={(next) => setExpanded(expandKey, next)}
+      />
+    );
+  },
+  (prev, next) =>
+    prev.expandKey === next.expandKey &&
+    prev.streaming === next.streaming &&
+    prev.loading === next.loading &&
+    prev.messageCreatedAt === next.messageCreatedAt &&
+    prev.messageFinishedAt === next.messageFinishedAt &&
+    prev.awaitingApproval === next.awaitingApproval &&
+    prev.onToolApproval === next.onToolApproval &&
+    thinkingStepsEqual(prev.steps, next.steps),
+);
 
 interface MessagePartsProps {
   parts: UIMessagePart[];
@@ -206,67 +320,12 @@ export const MessageParts = React.memo(
                 key={`thinking-${blockKey}`}
                 expandKey={`${messageId ?? "msg"}:${blockKey}`}
                 streaming={loading}
-                className="my-1"
-                collapseLabel={t("message_parts.collapse_work_steps")}
-                showMoreLabel={(hiddenCount) =>
-                  t("message_parts.expand_work_steps", { count: hiddenCount })
-                }
+                loading={loading}
                 steps={block.steps}
-                renderStep={(step, _stepIndex, { isFirst, isLast }) => {
-                  if (step.type === "reasoning") {
-                    const stepKey = step.reasoning.createdAt ?? `part-${step.partIndex}`;
-                    return (
-                      <ReasoningStepPart
-                        key={stepKey}
-                        reasoning={step.reasoning}
-                        messageLoading={loading}
-                        isFirst={isFirst}
-                        isLast={isLast}
-                      />
-                    );
-                  }
-
-                  if (step.type === "notice") {
-                    return (
-                      <NoticeStepPart
-                        key={`notice-${step.partIndex}`}
-                        notice={step.notice}
-                        isFirst={isFirst}
-                        isLast={isLast}
-                      />
-                    );
-                  }
-
-                  const stepKey = step.tool.toolCallId || `part-${step.partIndex}`;
-                  if (isWorkspaceActionTool(step.tool.toolName)) {
-                    // 工作区动作步骤:传消息级 loading(bash 流式中已有输出仍在运行,
-                    // 终局以结构化 exitCode 为准,由步骤内部的 finished 判定)。
-                    return (
-                      <WorkspaceActionStep
-                        key={stepKey}
-                        tool={step.tool}
-                        loading={loading}
-                        messageCreatedAt={messageCreatedAt}
-                        messageFinishedAt={messageFinishedAt}
-                        isFirst={isFirst}
-                        isLast={isLast}
-                      />
-                    );
-                  }
-                  return (
-                    <ToolStepPart
-                      key={stepKey}
-                      tool={step.tool}
-                      loading={loading && step.tool.output.length === 0}
-                      messageCreatedAt={messageCreatedAt}
-                      messageFinishedAt={messageFinishedAt}
-                      awaitingApproval={awaitingApproval}
-                      onToolApproval={onToolApproval}
-                      isFirst={isFirst}
-                      isLast={isLast}
-                    />
-                  );
-                }}
+                messageCreatedAt={messageCreatedAt}
+                messageFinishedAt={messageFinishedAt}
+                awaitingApproval={awaitingApproval}
+                onToolApproval={onToolApproval}
               />
             );
           }

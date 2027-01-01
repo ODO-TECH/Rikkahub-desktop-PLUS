@@ -224,7 +224,8 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          "relative bg-transparent transition-[width] duration-200 ease-linear",
+          "relative bg-transparent transition-[width] ease-(--ds-ease-soft)",
+          state === "expanded" ? "duration-[360ms]" : "duration-[300ms]",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
           variant === "floating" || variant === "inset"
@@ -235,7 +236,8 @@ function Sidebar({
       <div
         data-slot="sidebar-container"
         className={cn(
-          "fixed z-10 hidden w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
+          "fixed z-10 hidden w-(--sidebar-width) transition-[translate,width] ease-(--ds-ease-soft) md:flex",
+          state === "expanded" ? "duration-[360ms]" : "duration-[300ms]",
           // variant=sidebar(默认,首页唯一使用者):卡片态——自顶带下沿起、底留 8px、左留 8px,
           // 收起时连同 8px 外边距一起滑出(不留缝);floating/inset 保持通顶贴边原样。
           isPlainSidebar ? "top-[var(--app-band-h)] bottom-2" : "inset-y-0 h-svh",
@@ -243,14 +245,14 @@ function Sidebar({
             ? cn(
                 isPlainSidebar ? "left-2" : "left-0",
                 isPlainSidebar
-                  ? "group-data-[collapsible=offcanvas]:left-[calc((var(--sidebar-width)+0.5rem)*-1)]"
-                  : "group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
+                  ? "group-data-[collapsible=offcanvas]:-translate-x-[calc(100%+0.5rem)]"
+                  : "group-data-[collapsible=offcanvas]:-translate-x-full"
               )
             : cn(
                 isPlainSidebar ? "right-2" : "right-0",
                 isPlainSidebar
-                  ? "group-data-[collapsible=offcanvas]:right-[calc((var(--sidebar-width)+0.5rem)*-1)]"
-                  : "group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]"
+                  ? "group-data-[collapsible=offcanvas]:translate-x-[calc(100%+0.5rem)]"
+                  : "group-data-[collapsible=offcanvas]:translate-x-full"
               ),
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
@@ -316,7 +318,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
       onClick={toggleSidebar}
       title="Toggle Sidebar"
       className={cn(
-        "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-[translate,left,right] duration-(--ds-duration-fast) ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
+        "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-[translate,left,right] duration-(--ds-duration-fast) ease-(--ds-ease-soft) group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
         "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
         "hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full",
@@ -430,7 +432,7 @@ function SidebarGroupLabel({
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       className={cn(
-        "text-sidebar-foreground/70 ring-sidebar-ring flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-medium outline-hidden transition-[margin,opacity] duration-200 ease-linear focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+        "text-sidebar-foreground/70 ring-sidebar-ring flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-medium outline-hidden transition-[margin,opacity] duration-200 ease-(--ds-ease-soft) focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
         "group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0",
         className
       )}

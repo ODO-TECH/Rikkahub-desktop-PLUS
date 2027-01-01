@@ -57,11 +57,10 @@ export interface CompactionPreviewMessage {
   parts: ReadonlyArray<{ type: string; text?: string }>;
 }
 
-/** 时间线节点投影:候选消息只用来查切点,selectedId 是分割线要挂靠的那个节点。 */
+/** 直接读取消息节点，避免每次流式更新额外投影整份时间线。 */
 export interface CompactionTimelineNode {
   messages: ReadonlyArray<CompactionPreviewMessage>;
-  /** 当前选中的候选消息 id;分割线挂在切点节点的前一个节点所选消息下方。 */
-  selectedId: string;
+  selectIndex: number;
 }
 
 export interface CompactionAnchorInfo {
@@ -120,79 +119,6 @@ export function parseCompactionRecords(raw: unknown): CompactionRecord[] {
   return records;
 }
 
-/** 压缩记录 → 按锚点顺序排列的生效块详情(内部单源,Map 与数组两个出口共用)。
- *  切点所在的节点可能不是当前选中分支,所以按节点成员查;锚点则取前一个节点的当前
- *  选中消息——与后端 markCompactionCuts 的落点一致。切点已被删除的旧记录直接跳过
- *  (线上不会画线,也没有可解释的切点)。同一锚点存在多条记录时后者覆盖前者。 */
-function resolveCompactionAnchors(
-  raw: unknown,
-  nodes: ReadonlyArray<CompactionTimelineNode>,
-): Array<{ anchorId: string; info: CompactionAnchorInfo }> {
-  const list: Array<{ anchorId: string; info: CompactionAnchorInfo }> = [];
-  let previousSummaryTokens = 0;
-  for (const record of parseCompactionRecords(raw)) {
-    let cutNodeIndex = -1;
-    for (let index = 0; index < nodes.length; index++) {
-      if (nodes[index]!.messages.some((message) => message.id === record.cutMessageId)) {
-        cutNodeIndex = index;
-        break;
-      }
-    }
-    if (cutNodeIndex <= 0) continue;
-    const cutMessage = nodes[cutNodeIndex]!.messages.find(
-      (message) => message.id === record.cutMessageId,
-    );
-    const anchorId = nodes[cutNodeIndex - 1]!.selectedId;
-    if (!cutMessage || !anchorId) continue;
-    const summaryTokens = estimateCompactionTokens(record.summary);
-    // "上一版摘要"只对 v1 链式记录成立(新摘要包含旧摘要,增量才有意义)。
-    // S5 块是并列关系:本块摘要全部是新增体量,上一块与它无关 → 增量基准归零,
-    // 详情卡的"净省 = 原文 − 增量"因此对每块都等于"原文 − 本块摘要",口径正确。
-    const baselineTokens = record.startMessageId ? 0 : previousSummaryTokens;
-    list.push({
-      anchorId,
-      info: {
-        record,
-        cutMessage,
-        summaryTokens,
-        previousSummaryTokens: baselineTokens,
-        tier: record.tier ?? 1,
-        blockOrdinal: list.length + 1,
-        blockTotal: 0,
-      },
-    });
-    previousSummaryTokens = summaryTokens;
-  }
-  for (const entry of list) entry.info.blockTotal = list.length;
-  return list;
-}
-
-/** 压缩记录 → "分割线锚点消息 id → 可展示详情"。 */
-export function buildCompactionAnchors(
-  raw: unknown,
-  nodes: ReadonlyArray<CompactionTimelineNode>,
-): Map<string, CompactionAnchorInfo> {
-  const anchors = new Map<string, CompactionAnchorInfo>();
-  for (const entry of resolveCompactionAnchors(raw, nodes)) {
-    anchors.set(entry.anchorId, entry.info);
-  }
-  return anchors;
-}
-
-/** 生效块详情按锚点顺序的数组出口(S5 折叠卡要把所有块摊在一起,而不是只显示末块)。
- *  带上 anchorId,逐块"详情"按钮才能打开对应块的弹窗。 */
-export function compactionAnchorEntries(
-  raw: unknown,
-  nodes: ReadonlyArray<CompactionTimelineNode>,
-): Array<{ anchorId: string; info: CompactionAnchorInfo }> {
-  return resolveCompactionAnchors(raw, nodes);
-}
-
-/** 最新一条仍有效的压缩记录落在时间线的哪个位置。
- *  与 buildCompactionAnchors 同一判定:从后往前找第一条"切点节点存在且前驱可选"的
- *  记录——切点被删/被编辑掉时回落到更早一条,与模型视野的降级方向一致。
- *  返回的 anchorNodeIndex 是分割线/摘要卡挂靠的节点下标(切点前一节点),用于把
- *  它之前的原文折叠起来。 */
 export interface CompactionPlacement {
   record: CompactionRecord;
   anchorId: string;
@@ -200,22 +126,57 @@ export interface CompactionPlacement {
   cutNodeIndex: number;
 }
 
-export function latestCompactionPlacement(
+/** 分割线、摘要列表与折叠位置共用一次解析。切点可以在未选中的分支上，
+ *  锚点取前一节点的当前分支。同一锚点保留全部摘要，详情和折叠以最后一条为准。 */
+export function resolveCompactionTimeline(
   raw: unknown,
   nodes: ReadonlyArray<CompactionTimelineNode>,
-): CompactionPlacement | null {
+) {
+  const entries: Array<{ anchorId: string; info: CompactionAnchorInfo }> = [];
+  const anchors = new Map<string, CompactionAnchorInfo>();
+  let placement: CompactionPlacement | null = null;
   const records = parseCompactionRecords(raw);
-  for (let index = records.length - 1; index >= 0; index -= 1) {
-    const record = records[index]!;
-    const cutNodeIndex = nodes.findIndex((node) =>
-      node.messages.some((message) => message.id === record.cutMessageId),
-    );
-    if (cutNodeIndex <= 0) continue;
-    const anchorId = nodes[cutNodeIndex - 1]?.selectedId;
-    if (!anchorId) continue;
-    return { record, anchorId, anchorNodeIndex: cutNodeIndex - 1, cutNodeIndex };
+  if (!records.length) return { entries, anchors, placement };
+
+  const remaining = new Set(records.map((record) => record.cutMessageId));
+  const cuts = new Map<string, { cutNodeIndex: number; cutMessage: CompactionPreviewMessage }>();
+  for (let i = 0; i < nodes.length && remaining.size; i++) {
+    for (const message of nodes[i]!.messages) {
+      if (remaining.delete(message.id)) {
+        cuts.set(message.id, { cutNodeIndex: i, cutMessage: message });
+      }
+    }
   }
-  return null;
+
+  let previousSummaryTokens = 0;
+  for (const record of records) {
+    const cut = cuts.get(record.cutMessageId);
+    if (!cut || cut.cutNodeIndex === 0) continue;
+    const { cutNodeIndex, cutMessage } = cut;
+    const previous = nodes[cutNodeIndex - 1]!;
+    const anchorId = (previous.messages[previous.selectIndex] ?? previous.messages[0])?.id;
+    if (!anchorId) continue;
+    const summaryTokens = estimateCompactionTokens(record.summary);
+    // "上一版摘要"只对 v1 链式记录成立(新摘要包含旧摘要,增量才有意义)。
+    // S5 块是并列关系:本块摘要全部是新增体量,上一块与它无关 → 增量基准归零,
+    // 详情卡的"净省 = 原文 − 增量"因此对每块都等于"原文 − 本块摘要",口径正确。
+    const baselineTokens = record.startMessageId ? 0 : previousSummaryTokens;
+    const info: CompactionAnchorInfo = {
+      record,
+      cutMessage,
+      summaryTokens,
+      previousSummaryTokens: baselineTokens,
+      tier: record.tier ?? 1,
+      blockOrdinal: entries.length + 1,
+      blockTotal: 0,
+    };
+    entries.push({ anchorId, info });
+    anchors.set(anchorId, info);
+    placement = { record, anchorId, anchorNodeIndex: cutNodeIndex - 1, cutNodeIndex };
+    previousSummaryTokens = summaryTokens;
+  }
+  for (const entry of entries) entry.info.blockTotal = entries.length;
+  return { entries, anchors, placement };
 }
 
 /** 摘要体量估算:与后端 foundation/utils.ts estimateTokens 同一口径(CJK 1 token/字、

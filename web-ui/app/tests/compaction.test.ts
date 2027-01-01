@@ -2,7 +2,7 @@
 import { describe, expect, it } from "bun:test";
 
 import {
-  buildCompactionAnchors,
+  resolveCompactionTimeline,
   COMPRESS_RATIO_DEFAULT,
   COMPRESS_RATIO_MAX,
   COMPRESS_RATIO_MIN,
@@ -11,13 +11,11 @@ import {
   CONTEXT_WARNING_RESERVE_TOKENS,
   contextWarningReserveFallback,
   compactionAfterMessage,
-  compactionAnchorEntries,
   compactionDividerBelow,
   contextWarningPercent,
   estimateCompactionTokens,
   isCompactionBoundaryMessage,
   isCompactionCutMessage,
-  latestCompactionPlacement,
   normalizeCompressKeepRecent,
   normalizeCompressRatio,
   parseCompactionRecords,
@@ -137,7 +135,7 @@ describe("压缩记录解析与锚点映射(详情卡数据面)", () => {
   const message = (id: string) => ({ id }) as UIMessage;
   const node = (selectedId: string, ...otherIds: string[]): CompactionTimelineNode => ({
     messages: [selectedId, ...otherIds].map(message),
-    selectedId,
+    selectIndex: 0,
   });
   const record = (
     cutMessageId: string,
@@ -171,18 +169,43 @@ describe("压缩记录解析与锚点映射(详情卡数据面)", () => {
 
   it("切点 → 前一节点选中消息;非选中候选也能定位切点", () => {
     const nodes = [node("m1"), node("m2", "m2-other"), node("m3")];
-    const anchors = buildCompactionAnchors([record("m2-other")], nodes);
+    const anchors = resolveCompactionTimeline([record("m2-other")], nodes).anchors;
     expect(anchors.get("m1")?.record.cutMessageId).toBe("m2-other");
     expect(anchors.get("m1")?.cutMessage.id).toBe("m2-other");
     expect(anchors.has("m2")).toBe(false);
   });
 
+  it("重复切点只扫描一次，锚点跟随当前分支，越界时回退到首条", () => {
+    const first = node("m1", "alt");
+    const second = node("m2", "cut");
+    let reads = 0;
+    const nodes = [
+      first,
+      {
+        ...second,
+        get messages() {
+          reads++;
+          return second.messages;
+        },
+      },
+    ];
+    first.selectIndex = 1;
+    const raw = [record("cut"), record("cut", "更新")];
+    const { entries, anchors, placement } = resolveCompactionTimeline(raw, nodes);
+    expect(reads).toBe(1);
+    expect(entries).toHaveLength(2);
+    expect(anchors.get("alt")).toBe(entries[1]!.info);
+    expect(placement?.record).toBe(entries[1]!.info.record);
+    first.selectIndex = 99;
+    expect(resolveCompactionTimeline(raw, nodes).placement?.anchorId).toBe("m1");
+  });
+
   it("同一锚点多条记录:最新一条覆盖,摘要增量按上一版计算", () => {
     const nodes = [node("m1"), node("m2"), node("m3")];
-    const anchors = buildCompactionAnchors(
+    const anchors = resolveCompactionTimeline(
       [record("m2", "AAAA"), record("m2", "AAAA\n\nBBBBBBBB")],
       nodes,
-    );
+    ).anchors;
     const info = anchors.get("m1")!;
     expect(info.record.summary).toBe("AAAA\n\nBBBBBBBB");
     expect(info.summaryTokens).toBe(estimateCompactionTokens("AAAA\n\nBBBBBBBB"));
@@ -190,34 +213,34 @@ describe("压缩记录解析与锚点映射(详情卡数据面)", () => {
   });
 
   it("切点在首条/切点已被删除/锚点未选中:不产生入口", () => {
-    expect(buildCompactionAnchors([record("m1")], [node("m1"), node("m2")]).size).toBe(0);
-    expect(buildCompactionAnchors([record("gone")], [node("m1"), node("m2")]).size).toBe(0);
-    expect(buildCompactionAnchors([record("m2")], [node(""), node("m2")]).size).toBe(0);
+    expect(resolveCompactionTimeline([record("m1")], [node("m1"), node("m2")]).anchors.size).toBe(0);
+    expect(resolveCompactionTimeline([record("gone")], [node("m1"), node("m2")]).anchors.size).toBe(0);
+    expect(resolveCompactionTimeline([record("m2")], [node(""), node("m2")]).anchors.size).toBe(0);
   });
 
-  it("latestCompactionPlacement:取最后一条有效记录及其折叠范围", () => {
+  it("折叠位置：取最后一条有效记录及其折叠范围", () => {
     const nodes = [node("m1"), node("m2"), node("m3"), node("m4")];
-    const placement = latestCompactionPlacement(
+    const placement = resolveCompactionTimeline(
       [record("m2", "一"), record("m4", "二")],
       nodes,
-    )!;
+    ).placement!;
     expect(placement.record.cutMessageId).toBe("m4");
     expect(placement.anchorId).toBe("m3");
     expect(placement.anchorNodeIndex).toBe(2);
     expect(placement.cutNodeIndex).toBe(3);
   });
 
-  it("latestCompactionPlacement:最新记录失效时回落到更早的有效记录", () => {
+  it("折叠位置：最新记录失效时回落到更早的有效记录", () => {
     const nodes = [node("m1"), node("m2"), node("m3")];
     // 最后一条的切点已被删除 → 回落到记录一。
-    const placement = latestCompactionPlacement([record("m2", "一"), record("gone", "二")], nodes)!;
+    const placement = resolveCompactionTimeline([record("m2", "一"), record("gone", "二")], nodes).placement!;
     expect(placement.record.cutMessageId).toBe("m2");
     expect(placement.anchorId).toBe("m1");
     expect(placement.anchorNodeIndex).toBe(0);
     // 全部无效 / 空数据 → 不折叠。
-    expect(latestCompactionPlacement([record("gone")], nodes)).toBeNull();
-    expect(latestCompactionPlacement([], nodes)).toBeNull();
-    expect(latestCompactionPlacement(null, nodes)).toBeNull();
+    expect(resolveCompactionTimeline([record("gone")], nodes).placement).toBeNull();
+    expect(resolveCompactionTimeline([], nodes).placement).toBeNull();
+    expect(resolveCompactionTimeline(null, nodes).placement).toBeNull();
   });
 
   it("估算口径与后端 estimateTokens 一致(CJK 1/字 / 其他 1/4,至少 1)", () => {
@@ -326,7 +349,7 @@ describe("S5/S6 块化记录的展示面(并列块 + 被吸收块不再画线)",
   const message = (id: string) => ({ id }) as UIMessage;
   const node = (selectedId: string, ...otherIds: string[]): CompactionTimelineNode => ({
     messages: [selectedId, ...otherIds].map(message),
-    selectedId,
+    selectIndex: 0,
   });
   const block = (
     cutMessageId: string,
@@ -359,19 +382,17 @@ describe("S5/S6 块化记录的展示面(并列块 + 被吸收块不再画线)",
       block("m3", "m1", "块0摘要", { id: "r0" }),
       block("m6", "m3", "块1摘要", { id: "r1", tier: 2 }),
     ];
-    const entries = compactionAnchorEntries(raw, nodes);
+    const { entries, anchors, placement } = resolveCompactionTimeline(raw, nodes);
     expect(entries.map((entry) => entry.anchorId)).toEqual(["m2", "m5"]);
     expect(entries.map((entry) => entry.info.blockOrdinal)).toEqual([1, 2]);
     expect(entries.map((entry) => entry.info.blockTotal)).toEqual([2, 2]);
     expect(entries.map((entry) => entry.info.tier)).toEqual([1, 2]);
     // Map 出口与数组出口同源:逐块详情弹窗按 anchorId 取到的就是同一份 info。
-    const anchors = buildCompactionAnchors(raw, nodes);
-    expect(anchors.get("m2")).toEqual(entries[0]!.info);
-    expect(anchors.get("m5")).toEqual(entries[1]!.info);
+    expect(anchors.get("m2")).toBe(entries[0]!.info);
+    expect(anchors.get("m5")).toBe(entries[1]!.info);
     // 折叠范围仍取最后一块的切点(它之前的原文全部已被摘要覆盖)。
-    const placement = latestCompactionPlacement(raw, nodes)!;
-    expect(placement.anchorId).toBe("m5");
-    expect(placement.cutNodeIndex).toBe(5);
+    expect(placement?.anchorId).toBe("m5");
+    expect(placement?.cutNodeIndex).toBe(5);
   });
 
   it("S6 蒸馏后:被吸收块不画线不出卡,折叠范围与详情都落到上层块", () => {
@@ -381,18 +402,18 @@ describe("S5/S6 块化记录的展示面(并列块 + 被吸收块不再画线)",
       block("m6", "m3", "块1", { id: "r1", active: false }),
       block("m6", "m1", "上层摘要", { id: "r2", tier: 2, consumedRecordIds: ["r0", "r1"] }),
     ];
-    const entries = compactionAnchorEntries(raw, nodes);
+    const { entries, anchors, placement } = resolveCompactionTimeline(raw, nodes);
     expect(entries).toHaveLength(1);
     expect(entries[0]!.anchorId).toBe("m5");
     expect(entries[0]!.info.record.summary).toBe("上层摘要");
     expect(entries[0]!.info.blockTotal).toBe(1);
-    expect(buildCompactionAnchors(raw, nodes).has("m2")).toBe(false);
-    expect(latestCompactionPlacement(raw, nodes)!.record.cutMessageId).toBe("m6");
+    expect(anchors.has("m2")).toBe(false);
+    expect(placement!.record.cutMessageId).toBe("m6");
   });
 
   it("v1 老记录:层级按 1、单块编号,展示面与引入前一致", () => {
     const nodes = [node("m1"), node("m2"), node("m3")];
-    const entries = compactionAnchorEntries([{ cutMessageId: "m2", summary: "旧摘要", tokensBefore: 100 }], nodes);
+    const entries = resolveCompactionTimeline([{ cutMessageId: "m2", summary: "旧摘要", tokensBefore: 100 }], nodes).entries;
     expect(entries).toHaveLength(1);
     expect(entries[0]!.info.tier).toBe(1);
     expect(entries[0]!.info.blockOrdinal).toBe(1);
