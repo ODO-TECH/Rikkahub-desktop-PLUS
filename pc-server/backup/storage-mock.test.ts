@@ -69,7 +69,7 @@ const originalState = jsonStore.state;
 
 beforeAll(() => {
   jsonStore.setState(defaultState() as unknown as Parameters<typeof jsonStore.setState>[0]);
-  if (jsonStore.state.settings) (jsonStore.state.settings as Record<string, unknown>).exportKelivoBackup = false;
+  if (jsonStore.state.settings) (jsonStore.state.settings as unknown as Record<string, unknown>).exportKelivoBackup = false;
   openConversationsDb();
 });
 

@@ -22,7 +22,7 @@ function msg(parts: Message["parts"], role: Message["role"] = "ASSISTANT", extra
   return { id: crypto.randomUUID(), role, parts, annotations: [], createdAt: new Date().toISOString(), ...extra } as Message;
 }
 function tool(toolName: string, args: unknown): Message["parts"][number] {
-  return { type: "tool", toolCallId: crypto.randomUUID(), toolName, input: JSON.stringify(args), output: "" } as Message["parts"][number];
+  return { type: "tool", toolCallId: crypto.randomUUID(), toolName, input: JSON.stringify(args), output: "" } as unknown as Message["parts"][number];
 }
 
 describe("group chat parse", () => {
@@ -56,7 +56,7 @@ describe("group chat history", () => {
   test("converts other members to user messages and merges adjacent roles", () => {
     const history = buildGroupHistory(
       [
-        msg([{ type: "text", text: "do it" }], "USER", { agentId: null }),
+        msg([{ type: "text", text: "do it" }], "USER", { agentId: undefined }),
         msg([{ type: "text", text: "my result" }], "ASSISTANT", { agentId: "s1" }),
         msg([{ type: "text", text: "other result" }, tool("read", {})], "ASSISTANT", { agentId: "s2" }),
         msg([{ type: "text", text: "" }], "ASSISTANT", { agentId: "s2" }),

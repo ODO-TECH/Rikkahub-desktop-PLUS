@@ -2,7 +2,7 @@
 // memory_file 导入/清理防回滚、media_creation/ 不透明附件保留、upload 文件名映射与 WAL/SHM。
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 

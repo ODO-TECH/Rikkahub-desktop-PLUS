@@ -194,8 +194,8 @@ describe("Kelivo 导入兼容性与安全", () => {
     expect(importedAssistant?.systemPrompt).toBe("L3 提示词");
     const l3Model = importedProvider?.models.find((item) => item.modelId === "l3-model");
     expect(l3Model).toBeTruthy();
-    expect(importedAssistant?.chatModelId).toBe(l3Model?.id);
-    expect(state.settings.chatModelId).toBe(l3Model?.id);
+    expect(importedAssistant?.chatModelId).toBe(l3Model!.id);
+    expect(state.settings.chatModelId).toBe(l3Model!.id);
     const importedFile = state.files.find((item) => item.fileName === "pic.png");
     expect(importedFile).toBeTruthy();
     const assistantMessage = selectedMessages("conv-l3").find((item) => item.role === "ASSISTANT");

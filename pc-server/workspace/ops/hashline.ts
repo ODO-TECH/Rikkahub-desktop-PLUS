@@ -158,7 +158,7 @@ export function parseHashlinePatch(input: string): HashlinePatchSection[] {
       const body: string[] = []; while (index + 1 < linesList.length && linesList[index + 1].startsWith('+')) { index += 1; body.push(linesList[index].slice(1)); }
       if (body.length === 0) fail('hashline_empty_body', 'PUT requires + body lines; use CUT to delete lines.');
       if (operation.register) fail('hashline_invalid_operation', 'A register paste cannot include a PUT body.');
-      if (operation.kind === 'cut') fail('hashline_invalid_operation', 'A CUT operation cannot have a body.');
+      if (operation.kind === 'cut' || operation.kind === 'cut-block') fail('hashline_invalid_operation', 'A CUT operation cannot have a body.');
       operation.body = body;
     }
     current.operations.push(operation); index += 1;

@@ -11,11 +11,10 @@ const sandbox = mkdtempSync(join(tmpdir(), "rkh-android-v24-"));
 process.env.RIKKAHUB_PC_DATA_DIR = sandbox;
 
 import androidSchemaV24 from "./android-schema-v24.json";
-import { createSettingsBackupZipToPath, FULL_BACKUP_SCOPE, memoryProfileMarkdown } from "./export";
+import { createSettingsBackupZipToPath, FULL_BACKUP_SCOPE } from "./export";
 import { applyAndroidZipBackupFromPath } from "./import";
 import { createZipFromDirectory } from "./zip";
 import { readZipEntries } from "../files/index";
-import { dataDir } from "../foundation/paths";
 import { defaultState } from "../app-config/defaults";
 import { state, setState } from "../persistence/json-store";
 import { openConversationsDb } from "../conversations";
@@ -76,7 +75,7 @@ describe("Android v24 基线", () => {
     writeFileSync(join(stage, "settings.json"), settingsEntry!.data);
     writeFileSync(join(stage, "rikka_hub.db"), dbEntry!.data);
     const androidZip = join(sandbox, "android-v24-origin.zip");
-    await createZipFromDirectory(stage, androidZip);
+    createZipFromDirectory(stage, androidZip, 60_000);
 
     setState(defaultState() as unknown as typeof state);
     memoryStore.importFlatMemories([], "replace");
