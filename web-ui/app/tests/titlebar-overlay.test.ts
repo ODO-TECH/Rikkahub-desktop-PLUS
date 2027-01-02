@@ -101,7 +101,7 @@ describe("设置模态顶带替身", () => {
     expect(WINDOW_CONTROLS).toContain('data-titlebar-chrome=""');
     // 品牌行带专属标记:隐藏规则靠它把品牌行排除在外。
     expect(SIDEBAR_BRAND).toContain('data-titlebar-brand=""');
-    expect(WINDOW_CONTROLS).not.toContain("data-titlebar-brand");
+    expect(WINDOW_CONTROLS).not.toContain('data-titlebar-brand=""');
     // ②隐藏规则:模态打开时隐去窗控条,但不命中品牌行。
     const hideBlock =
       /body:has\(\[data-settings-overlay\]\)\s+\[data-titlebar-chrome\]:not\(\[data-titlebar-brand\]\)\s*\{([^}]*)\}/.exec(

@@ -60,7 +60,9 @@ function runWindowAction(fn: (api: WindowApi) => Promise<void>) {
 // 鼠标,click 永远不触发("点不动"假死)。放行必须覆盖全部交互形态:shadcn 的
 // <Button asChild><Link>> 渲染成 <a>(设置页/图像页返回键正是它——曾因只放行 button
 // 而假死,问题7回访),外加 input/label/role=button 等潜在形态,一次收口。
-const INTERACTIVE_SELECTOR = "button, a, input, select, textarea, label, [role='button']";
+// 品牌行(data-titlebar-brand)是纯静态图标,不绑定任何交互——同样跳过,否则会
+// 冒泡进顶带拖拽区触发 startDragging/toggleMaximize。
+const INTERACTIVE_SELECTOR = "button, a, input, select, textarea, label, [role='button'], [data-titlebar-brand]";
 function handleDragMouseDown(event: React.MouseEvent<HTMLElement>) {
   if (event.button !== 0) return;
   const target = event.target as HTMLElement | null;
