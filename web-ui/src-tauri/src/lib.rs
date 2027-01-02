@@ -21,7 +21,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, WindowEvent,
 };
@@ -63,6 +63,9 @@ struct SidecarState {
     /// Actual sidecar HTTP port once known (0 = not started yet). Needed by the
     /// graceful-shutdown path so we can POST /api/app/shutdown before killing.
     port: AtomicU16,
+    /// Final web UI origin reported by the sidecar. The tray's "View web UI"
+    /// entry opens this exact address in the user's browser.
+    ui_origin: Mutex<Option<String>>,
 }
 
 /// 全面审查 8-2:壳退出前先请求 sidecar 优雅停机。服务端把 state.json、活库脏行、
@@ -778,6 +781,11 @@ fn set_data_dir(app: AppHandle, path: String) -> Result<(), String> {
 
 struct TrayStrings {
     show: &'static str,
+    open_web: &'static str,
+    restart: &'static str,
+    close_behavior: &'static str,
+    close_minimize: &'static str,
+    close_exit: &'static str,
     quit: &'static str,
     tooltip: &'static str,
 }
@@ -792,12 +800,22 @@ fn tray_strings() -> TrayStrings {
     if is_zh {
         TrayStrings {
             show: "显示主窗口",
+            open_web: "查看 Web 界面",
+            restart: "重启软件",
+            close_behavior: "关闭窗口时",
+            close_minimize: "最小化到托盘",
+            close_exit: "直接退出",
             quit: "退出 Rikkahub",
             tooltip: "Rikkahub",
         }
     } else {
         TrayStrings {
             show: "Show window",
+            open_web: "Open web UI",
+            restart: "Restart Rikkahub",
+            close_behavior: "When closing window",
+            close_minimize: "Minimize to tray",
+            close_exit: "Exit directly",
             quit: "Quit Rikkahub",
             tooltip: "Rikkahub",
         }
@@ -824,6 +842,60 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// Managed handles for the tray close-behavior check items so the menu can
+/// update its check marks when either the tray or the settings UI changes it.
+struct TrayMenuState {
+    minimize_on_close: CheckMenuItem<tauri::Wry>,
+    exit_on_close: CheckMenuItem<tauri::Wry>,
+}
+
+fn sync_tray_close_checks(app: &AppHandle, minimize_to_tray: bool) {
+    if let Some(state) = app.try_state::<TrayMenuState>() {
+        let _ = state.minimize_on_close.set_checked(minimize_to_tray);
+        let _ = state.exit_on_close.set_checked(!minimize_to_tray);
+    }
+}
+
+/// Resolve the browser URL for the running sidecar. Falls back to the recorded
+/// port when the origin marker has not arrived yet.
+fn sidecar_web_url(app: &AppHandle) -> Option<String> {
+    let state = app.try_state::<SidecarState>()?;
+    if let Ok(origin) = state.ui_origin.lock() {
+        if let Some(origin) = origin.as_ref().filter(|value| !value.trim().is_empty()) {
+            return Some(origin.clone());
+        }
+    }
+    let port = state.port.load(Ordering::Relaxed);
+    if port == 0 {
+        None
+    } else {
+        Some(format!("http://localhost:{port}/"))
+    }
+}
+
+#[allow(deprecated)]
+fn open_web_ui(app: &AppHandle) {
+    let Some(url) = sidecar_web_url(app) else {
+        return;
+    };
+    if let Err(err) = app.shell().open(url, None) {
+        eprintln!("[tray] failed to open web ui: {err}");
+    }
+}
+
+/// Gracefully stop the sidecar, then relaunch the shell. Running this off the
+/// main thread keeps the menu responsive during the shutdown handshake; Tauri's
+/// restart path then requests exit and re-execs the process.
+fn restart_app(app: &AppHandle) {
+    let handle = app.clone();
+    thread::spawn(move || {
+        if let Some(state) = handle.try_state::<SidecarState>() {
+            shutdown_sidecar(&state);
+        }
+        handle.restart();
+    });
+}
+
 /// issue12: Renders a crisp tray icon for the current display scale. Windows sizes tray
 /// icons at 16px x DPI scale (24px at 150%, 20px at 125%); feeding the 32px default window
 /// icon makes the OS stretch it with a low-quality filter - visibly blurry next to other
@@ -844,10 +916,57 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
     let strings = tray_strings();
     let show_item = MenuItem::with_id(app, "tray_show", strings.show, true, None::<&str>)
         .map_err(|e| format!("tray show item: {e}"))?;
+    let open_web_item =
+        MenuItem::with_id(app, "tray_open_web", strings.open_web, true, None::<&str>)
+            .map_err(|e| format!("tray open web item: {e}"))?;
+    let restart_item =
+        MenuItem::with_id(app, "tray_restart", strings.restart, true, None::<&str>)
+            .map_err(|e| format!("tray restart item: {e}"))?;
+    let minimize_on_close = minimize_to_tray_enabled(app);
+    let minimize_check = CheckMenuItem::with_id(
+        app,
+        "tray_close_minimize",
+        strings.close_minimize,
+        true,
+        minimize_on_close,
+        None::<&str>,
+    )
+    .map_err(|e| format!("tray close-minimize item: {e}"))?;
+    let exit_check = CheckMenuItem::with_id(
+        app,
+        "tray_close_exit",
+        strings.close_exit,
+        true,
+        !minimize_on_close,
+        None::<&str>,
+    )
+    .map_err(|e| format!("tray close-exit item: {e}"))?;
+    let close_submenu =
+        Submenu::with_items(app, strings.close_behavior, true, &[&minimize_check, &exit_check])
+            .map_err(|e| format!("tray close-behavior submenu: {e}"))?;
     let quit_item = MenuItem::with_id(app, "tray_quit", strings.quit, true, None::<&str>)
         .map_err(|e| format!("tray quit item: {e}"))?;
-    let menu = Menu::with_items(app, &[&show_item, &quit_item])
+    let separator_before_close = PredefinedMenuItem::separator(app)
+        .map_err(|e| format!("tray separator: {e}"))?;
+    let separator_before_quit = PredefinedMenuItem::separator(app)
+        .map_err(|e| format!("tray separator: {e}"))?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show_item,
+            &open_web_item,
+            &restart_item,
+            &separator_before_close,
+            &close_submenu,
+            &separator_before_quit,
+            &quit_item,
+        ],
+    )
         .map_err(|e| format!("tray menu: {e}"))?;
+    app.manage(TrayMenuState {
+        minimize_on_close: minimize_check.clone(),
+        exit_on_close: exit_check.clone(),
+    });
     let scale = app
         .primary_monitor()
         .ok()
@@ -867,6 +986,20 @@ fn build_tray(app: &AppHandle) -> Result<(), String> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray_show" => show_main_window(app),
+            "tray_open_web" => open_web_ui(app),
+            "tray_restart" => restart_app(app),
+            "tray_close_minimize" => {
+                if let Err(err) = write_minimize_to_tray(app, true) {
+                    eprintln!("[tray] failed to update close behavior: {err}");
+                }
+                sync_tray_close_checks(app, minimize_to_tray_enabled(app));
+            }
+            "tray_close_exit" => {
+                if let Err(err) = write_minimize_to_tray(app, false) {
+                    eprintln!("[tray] failed to update close behavior: {err}");
+                }
+                sync_tray_close_checks(app, minimize_to_tray_enabled(app));
+            }
             "tray_quit" => app.exit(0),
             _ => {}
         })
@@ -892,13 +1025,19 @@ fn get_minimize_to_tray(app: AppHandle) -> bool {
 
 #[tauri::command]
 fn set_minimize_to_tray(app: AppHandle, enabled: bool) -> Result<(), String> {
+    write_minimize_to_tray(&app, enabled)?;
+    sync_tray_close_checks(&app, enabled);
+    Ok(())
+}
+
+fn write_minimize_to_tray(app: &AppHandle, enabled: bool) -> Result<(), String> {
     let _guard = lock_config_write();
     if portable_ini_path().exists() {
         return write_portable_ini_value("minimizeToTray", if enabled { "1" } else { "0" });
     }
-    let mut cfg = load_user_config(&app);
+    let mut cfg = load_user_config(app);
     cfg.minimize_to_tray = Some(enabled);
-    save_user_config(&app, &cfg)
+    save_user_config(app, &cfg)
 }
 
 /// Launches an installer .exe as a detached process so our shell exiting doesn't take it
@@ -1064,6 +1203,9 @@ pub fn run() {
 
                 if let Some(state) = wait_handle.try_state::<SidecarState>() {
                     state.port.store(startup.port, Ordering::Relaxed);
+                    if let Ok(mut origin) = state.ui_origin.lock() {
+                        *origin = Some(startup.ui_origin.clone());
+                    }
                 }
 
                 wait_handle.emit("sidecar://ready", true).ok();
