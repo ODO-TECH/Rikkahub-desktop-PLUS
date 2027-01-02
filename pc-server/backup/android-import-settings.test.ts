@@ -51,7 +51,7 @@ const ANDROID_SHARED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "assistantId", "providers", "assistants", "assistantTags",
   "searchServices", "searchCommonOptions", "searchServiceSelected",
   "mcpServers", "modeInjections", "lorebooks", "quickMessages",
-  "webDavConfig", "s3Config",
+  "webDavConfig", "s3Config", "enableToolAutoApproval",
 ]);
 
 // ── 最小 stored zip 构造器(仅测试用;Linux unzip 严格校验 CRC,不能填 0) ─────────

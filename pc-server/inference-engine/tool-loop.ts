@@ -456,7 +456,7 @@ export async function runStreamingToolLoop(
       ] as const),
     );
     // 自动审批:快速模型审核本批 pending 工具,安全则改判 auto_approved;失败/超时/关闭开关回落手动。
-    if (state.settings.enableToolAutoApproval !== false) {
+    if (state?.settings?.enableToolAutoApproval !== false) {
       await Promise.all(
         result.toolCalls.map(async (call) => {
           const current = approvalByCall.get(call.id);

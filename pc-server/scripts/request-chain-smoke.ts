@@ -1246,6 +1246,11 @@ async function runMcpChainSmoke() {
     method: "POST",
     body: JSON.stringify({ assistantId, mcpServers: ["smoke-mcp-server"] }),
   });
+  // MCP 工具默认 fail-safe 需审批（S3 起）；本 smoke 测 MCP 链路本身，显式关闭该工具的审批 override。
+  await api("/api/settings/assistant/mcp-tool-override", {
+    method: "POST",
+    body: JSON.stringify({ assistantId, serverId: "smoke-mcp-server", toolName: "smoke_lookup", needsApproval: false }),
+  });
   await configureAssistantPatch({
     systemPrompt: "Base system prompt.",
     streamOutput: true,
@@ -1295,6 +1300,11 @@ async function runMcpImageToolSmoke() {
     localTools: [],
     enabledSkills: [],
     mcpServers: ["smoke-mcp-server"],
+  });
+  const imageToolSettings = await api("/api/settings");
+  await api("/api/settings/assistant/mcp-tool-override", {
+    method: "POST",
+    body: JSON.stringify({ assistantId: imageToolSettings.assistantId, serverId: "smoke-mcp-server", toolName: "smoke_image_tool", needsApproval: false }),
   });
   const beforeCount = requests.length;
   const mcpBefore = mcpRequests.length;

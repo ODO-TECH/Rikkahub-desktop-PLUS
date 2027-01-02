@@ -21,6 +21,9 @@ const { memoryStore } = await import("../memory/index");
 import type { BackupScope } from "../foundation/types/settings/storage-config";
 import type { State } from "../foundation/types";
 
+import { cpSync, existsSync, readdirSync } from "node:fs";
+let skillsBackupDir: string | null = null;
+
 const priorState = jsonStore.state;
 const cache = new Map<string, Buffer>();
 
@@ -50,16 +53,24 @@ function zipBytes(scope: BackupScope): Buffer {
 
 beforeAll(() => {
   jsonStore.setState(defaultState() as unknown as State);
+  // 隔离 skillsDir：同进程其他测试文件会在共享 skillsDir 留下技能，断言前暂存并在 afterAll 还原。
+  skillsBackupDir = mkdtempSync(join(tmpdir(), 'rkh-scope-skills-bak-'));
+  if (existsSync(skillsDir)) {
+    for (const name of readdirSync(skillsDir)) {
+      cpSync(join(skillsDir, name), join(skillsBackupDir, name), { recursive: true });
+      rmSync(join(skillsDir, name), { recursive: true, force: true });
+    }
+  }
   // 实体级开关要能断言「剪掉了」,先往默认 state 播一组可识别条目。
   const settings = jsonStore.state.settings as unknown as Record<string, unknown[]>;
-  settings.assistants.push({ id: "scope-assistant", name: "Scope Assistant" });
-  settings.providers.push({ id: "scope-provider", name: "Scope Provider", models: [] });
-  settings.lorebooks.push({ id: "scope-lorebook", name: "Scope Lorebook" });
-  settings.modeInjections.push({ id: "scope-injection", name: "Scope Injection" });
-  settings.quickMessages.push({ id: "scope-quick", name: "Scope Quick" });
-  settings.searchServices.push({ type: "scope-search", name: "Scope Search" });
+  settings.assistants.push({ id: 'scope-assistant', name: 'Scope Assistant' });
+  settings.providers.push({ id: 'scope-provider', name: 'Scope Provider', models: [] });
+  settings.lorebooks.push({ id: 'scope-lorebook', name: 'Scope Lorebook' });
+  settings.modeInjections.push({ id: 'scope-injection', name: 'Scope Injection' });
+  settings.quickMessages.push({ id: 'scope-quick', name: 'Scope Quick' });
+  settings.searchServices.push({ type: 'scope-search', name: 'Scope Search' });
   // 记忆单独可关——播一条全局记忆供断言。
-  memoryStore.addMemory({ scope: "global", content: "scope-memory" }, false);
+  memoryStore.addMemory({ scope: 'global', content: 'scope-memory' }, false);
   // 活库未打开时 pc dump 直接返回 -1(零落盘),会话组就无从断言——按套件惯例先开库。
   openConversationsDb();
   mkdirSync(join(skillsDir, "demo-skill"), { recursive: true });
@@ -80,6 +91,13 @@ afterAll(() => {
   rmSync(join(dataDir, "AGENTS.md"), { force: true });
   rmSync(join(dataDir, "fonts"), { recursive: true, force: true });
   rmSync(join(skillsDir, "demo-skill"), { recursive: true, force: true });
+  if (skillsBackupDir && existsSync(skillsBackupDir)) {
+    for (const name of readdirSync(skillsBackupDir)) {
+      cpSync(join(skillsBackupDir, name), join(skillsDir, name), { recursive: true });
+    }
+    rmSync(skillsBackupDir, { recursive: true, force: true });
+    skillsBackupDir = null;
+  }
 });
 
 describe("选择性备份的内容门控", () => {

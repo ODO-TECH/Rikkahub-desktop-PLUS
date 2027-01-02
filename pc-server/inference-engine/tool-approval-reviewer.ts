@@ -177,7 +177,7 @@ function localeDisplayName(): string {
 }
 
 export function autoApprovalEnabled(): boolean {
-  return state.settings.enableToolAutoApproval !== false;
+  return state?.settings?.enableToolAutoApproval !== false;
 }
 
 /** Review one pending tool call. Returns null when review is unavailable or fails (caller falls back to manual approval). */
